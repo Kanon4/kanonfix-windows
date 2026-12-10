@@ -1,0 +1,19 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace kf {
+
+struct EventEntry {
+    std::wstring provider;
+    std::uint32_t id = 0;
+    std::wstring time;
+    std::wstring message;
+};
+
+[[nodiscard]] std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstring& xpath, std::size_t maximum);
+
+}

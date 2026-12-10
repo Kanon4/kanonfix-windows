@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{6B1F3C9E-4A52-4E1B-9C7D-2F8A1B3C4D5E}</ProjectGuid>
+    <RootNamespace>KanonFix</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)bin\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)obj\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+    </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
+      <CETCompat>true</CETCompat>
+      <AdditionalOptions>/DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalDependencies>wevtapi.lib;wbemuuid.lib;setupapi.lib;cfgmgr32.lib;srclient.lib;winhttp.lib;ntdll.lib;ole32.lib;oleaut32.lib;shell32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
+      <CETCompat>true</CETCompat>
+      <AdditionalOptions>/DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalDependencies>wevtapi.lib;wbemuuid.lib;setupapi.lib;cfgmgr32.lib;srclient.lib;winhttp.lib;ntdll.lib;ole32.lib;oleaut32.lib;shell32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\core\Connectivity.cpp" />
+    <ClCompile Include="src\core\RunLog.cpp" />
+    <ClCompile Include="src\core\Task.cpp" />
+    <ClCompile Include="src\core\TaskCatalog.cpp" />
+    <ClCompile Include="src\core\TaskRunner.cpp" />
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\platform\ComponentStore.cpp" />
+    <ClCompile Include="src\platform\EventLog.cpp" />
+    <ClCompile Include="src\platform\FileCleaner.cpp" />
+    <ClCompile Include="src\platform\Paths.cpp" />
+    <ClCompile Include="src\platform\Process.cpp" />
+    <ClCompile Include="src\platform\Services.cpp" />
+    <ClCompile Include="src\platform\Text.cpp" />
+    <ClCompile Include="src\platform\UserSession.cpp" />
+    <ClCompile Include="src\platform\Wmi.cpp" />
+    <ClCompile Include="src\tasks\CleanTasks.cpp" />
+    <ClCompile Include="src\tasks\NetworkTasks.cpp" />
+    <ClCompile Include="src\tasks\RepairTasks.cpp" />
+    <ClCompile Include="src\tasks\ScanTasks.cpp" />
+    <ClCompile Include="src\tasks\ToolSupport.cpp" />
+    <ClCompile Include="src\ui\Canvas.cpp" />
+    <ClCompile Include="src\ui\Console.cpp" />
+    <ClCompile Include="src\ui\DeviceArt.cpp" />
+    <ClCompile Include="src\ui\HelpPopup.cpp" />
+    <ClCompile Include="src\ui\LcdScreen.cpp" />
+    <ClCompile Include="src\ui\MainWindow.cpp" />
+    <ClCompile Include="src\ui\PixelFont.cpp" />
+    <ClCompile Include="src\ui\Sprites.cpp" />
+    <ClCompile Include="src\ui\Tooltip.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\app\Version.h" />
+    <ClInclude Include="src\core\Connectivity.h" />
+    <ClInclude Include="src\core\RunLog.h" />
+    <ClInclude Include="src\core\Task.h" />
+    <ClInclude Include="src\core\TaskCatalog.h" />
+    <ClInclude Include="src\core\TaskRunner.h" />
+    <ClInclude Include="src\platform\Com.h" />
+    <ClInclude Include="src\platform\ComponentStore.h" />
+    <ClInclude Include="src\platform\EventLog.h" />
+    <ClInclude Include="src\platform\FileCleaner.h" />
+    <ClInclude Include="src\platform\Handle.h" />
+    <ClInclude Include="src\platform\Paths.h" />
+    <ClInclude Include="src\platform\Process.h" />
+    <ClInclude Include="src\platform\Services.h" />
+    <ClInclude Include="src\platform\Text.h" />
+    <ClInclude Include="src\platform\UserSession.h" />
+    <ClInclude Include="src\platform\Wmi.h" />
+    <ClInclude Include="src\tasks\Tasks.h" />
+    <ClInclude Include="src\tasks\ToolSupport.h" />
+    <ClInclude Include="src\ui\Canvas.h" />
+    <ClInclude Include="src\ui\Color.h" />
+    <ClInclude Include="src\ui\Console.h" />
+    <ClInclude Include="src\ui\Controls.h" />
+    <ClInclude Include="src\ui\DeviceArt.h" />
+    <ClInclude Include="src\ui\Geometry.h" />
+    <ClInclude Include="src\ui\HelpPopup.h" />
+    <ClInclude Include="src\ui\Layout.h" />
+    <ClInclude Include="src\ui\LcdScreen.h" />
+    <ClInclude Include="src\ui\MainWindow.h" />
+    <ClInclude Include="src\ui\PixelFont.h" />
+    <ClInclude Include="src\ui\Sprites.h" />
+    <ClInclude Include="src\ui\Tooltip.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <Manifest Include="app.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="resources\KanonFix.rc" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

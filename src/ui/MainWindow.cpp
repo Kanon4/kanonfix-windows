@@ -1,0 +1,482 @@
+#include "ui/MainWindow.h"
+
+#include "app/Version.h"
+#include "platform/Handle.h"
+#include "platform/Paths.h"
+#include "platform/UserSession.h"
+#include "ui/Layout.h"
+#include "ui/Sprites.h"
+
+#include <windowsx.h>
+
+#include <algorithm>
+#include <filesystem>
+
+namespace kf::ui {
+
+namespace {
+
+constexpr UINT_PTR kFrameTimer = 1;
+constexpr UINT kFrameMilliseconds = 16;
+constexpr double kLcdGridShade = 0.92;
+constexpr int kIconSize = 32;
+constexpr wchar_t kTitle[] = L"KanonFix";
+
+enum MenuCommand : UINT { kOpenLog = 1, kRoutine, kClearTicks, kAutoRepair, kAlwaysOnTop, kMinimize, kStop, kExit };
+
+std::uint32_t Premultiplied(Rgba color, double shade = 1.0)
+{
+    const double alpha = color.a / 255.0;
+    const auto channel = [&](std::uint8_t value) { return static_cast<std::uint32_t>(ToChannel(value * alpha * shade)); };
+    return (static_cast<std::uint32_t>(color.a) << 24) | (channel(color.r) << 16) | (channel(color.g) << 8) | channel(color.b);
+}
+
+HBITMAP CreateCanvasBitmap(int width, int height, std::uint32_t** bits)
+{
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* pixels = nullptr;
+    HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    *bits = static_cast<std::uint32_t*>(pixels);
+    return bitmap;
+}
+
+int ScaleForDpi(UINT dpi)
+{
+    return std::max(2, static_cast<int>(2 * dpi / USER_DEFAULT_SCREEN_DPI));
+}
+
+}
+
+MainWindow::MainWindow(HINSTANCE instance, Console& console, TaskRunner& runner)
+    : instance_(instance), console_(console), runner_(runner), art_(layout::kCanvasWidth, layout::kCanvasHeight)
+{
+    WNDCLASSEXW windowClass{};
+    windowClass.cbSize = sizeof(windowClass);
+    windowClass.lpfnWndProc = WindowProc;
+    windowClass.hInstance = instance_;
+    windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    windowClass.lpszClassName = kClassName;
+    RegisterClassExW(&windowClass);
+
+    window_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, kClassName, kTitle, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, 0, 0, 0,
+                              0, nullptr, nullptr, instance_, this);
+    if (!window_) {
+        return;
+    }
+
+    memoryDc_ = CreateCompatibleDC(nullptr);
+    ApplyScale(GetDpiForWindow(window_));
+
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
+    const RECT& work = monitor.rcWork;
+    const int width = art_.Width() * scale_;
+    const int height = art_.Height() * scale_;
+    SetWindowPos(window_, nullptr, work.left + (work.right - work.left - width) / 2, work.top + (work.bottom - work.top - height) / 2,
+                 width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+
+    SetPixelIcon();
+    Frame();
+    ShowWindow(window_, SW_SHOW);
+    SetTimer(window_, kFrameTimer, kFrameMilliseconds, nullptr);
+}
+
+MainWindow::~MainWindow()
+{
+    if (window_) {
+        DestroyWindow(window_);
+    }
+    if (memoryDc_) {
+        SelectObject(memoryDc_, previousBitmap_);
+        DeleteDC(memoryDc_);
+    }
+    DeleteObject(bitmap_);
+    DeleteObject(arabicFont_);
+    DestroyIcon(icon_);
+}
+
+int MainWindow::Run()
+{
+    MSG message{};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return static_cast<int>(message.wParam);
+}
+
+LRESULT CALLBACK MainWindow::WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        auto* self = static_cast<MainWindow*>(create->lpCreateParams);
+        self->window_ = window;
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    auto* self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == WM_NCDESTROY && self) {
+        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        self->window_ = nullptr;
+        self = nullptr;
+    }
+    return self ? self->Handle(message, wParam, lParam) : DefWindowProcW(window, message, wParam, lParam);
+}
+
+LRESULT MainWindow::Handle(UINT message, WPARAM wParam, LPARAM lParam)
+{
+    switch (message) {
+    case WM_TIMER:
+        if (wParam == kFrameTimer) {
+            Frame();
+        }
+        return 0;
+    case WM_NCHITTEST:
+        return HitTest(lParam);
+    case WM_LBUTTONDOWN:
+        if (console_.Click(ToArt({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}), Now()) == Control::Power) {
+            PostMessageW(window_, WM_CLOSE, 0, 0);
+        }
+        return 0;
+    case WM_NCLBUTTONDBLCLK:
+        return 0;
+    case WM_KEYDOWN:
+        OnKey(wParam);
+        return 0;
+    case WM_CONTEXTMENU: {
+        POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (lParam == -1) {
+            RECT bounds{};
+            GetWindowRect(window_, &bounds);
+            point = {(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+        }
+        ShowMenu(point);
+        return 0;
+    }
+    case WM_SYSCOMMAND:
+        if ((wParam & 0xFFF0) == SC_MAXIMIZE) {
+            return 0;
+        }
+        break;
+    case WM_DPICHANGED: {
+        ApplyScale(HIWORD(wParam));
+        const auto* suggested = reinterpret_cast<const RECT*>(lParam);
+        SetWindowPos(window_, nullptr, suggested->left, suggested->top, art_.Width() * scale_, art_.Height() * scale_,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        Frame();
+        return 0;
+    }
+    case WM_CLOSE:
+        if (ConfirmClose()) {
+            DestroyWindow(window_);
+        }
+        return 0;
+    case WM_DESTROY:
+        KillTimer(window_, kFrameTimer);
+        PostQuitMessage(0);
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(window_, message, wParam, lParam);
+}
+
+double MainWindow::Now() const
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - started_).count();
+}
+
+Point MainWindow::ToArt(POINT client) const noexcept
+{
+    return {client.x / scale_, client.y / scale_};
+}
+
+Point MainWindow::ScreenToArt(LPARAM lParam) const noexcept
+{
+    POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+    ScreenToClient(window_, &point);
+    if (point.x < 0 || point.y < 0) {
+        return {-1, -1};
+    }
+    return ToArt(point);
+}
+
+Point MainWindow::CursorPoint() const noexcept
+{
+    POINT cursor{};
+    if (!GetCursorPos(&cursor) || WindowFromPoint(cursor) != window_) {
+        return {-1, -1};
+    }
+    ScreenToClient(window_, &cursor);
+    return ToArt(cursor);
+}
+
+void MainWindow::ApplyScale(UINT dpi)
+{
+    scale_ = ScaleForDpi(dpi);
+
+    if (bitmap_) {
+        SelectObject(memoryDc_, previousBitmap_);
+        DeleteObject(bitmap_);
+    }
+    bitmap_ = CreateCanvasBitmap(art_.Width() * scale_, art_.Height() * scale_, &bits_);
+    previousBitmap_ = SelectObject(memoryDc_, bitmap_);
+
+    DeleteObject(arabicFont_);
+    arabicFont_ = CreateFontW(-6 * scale_, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, ARABIC_CHARSET, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+}
+
+void MainWindow::Frame()
+{
+    const double now = Now();
+    console_.Update(now);
+    if (IsIconic(window_) || !bits_) {
+        return;
+    }
+    console_.Hover(CursorPoint(), now);
+    console_.Render(art_, now);
+    Upscale();
+    DrawArabic(now);
+    Present();
+}
+
+void MainWindow::Upscale()
+{
+    const int width = art_.Width() * scale_;
+    const Rect lcd = layout::kLcd;
+    for (int y = 0; y < art_.Height(); ++y) {
+        for (int x = 0; x < art_.Width(); ++x) {
+            const Rgba color = art_.Pixel(x, y);
+            const bool grid = lcd.Contains({x, y});
+            const std::uint32_t plain = Premultiplied(color);
+            const std::uint32_t shaded = grid ? Premultiplied(color, kLcdGridShade) : plain;
+            for (int sy = 0; sy < scale_; ++sy) {
+                std::uint32_t* row = bits_ + static_cast<size_t>(y * scale_ + sy) * width + static_cast<size_t>(x) * scale_;
+                const bool lastRow = sy == scale_ - 1;
+                for (int sx = 0; sx < scale_; ++sx) {
+                    row[sx] = (lastRow || sx == scale_ - 1) ? shaded : plain;
+                }
+            }
+        }
+    }
+}
+
+void MainWindow::DrawArabic(double now)
+{
+    const auto overlay = console_.ArabicText(now);
+    if (!overlay) {
+        return;
+    }
+    const Rect area = overlay->area;
+    RECT bounds{area.x * scale_ + scale_, area.y * scale_ + scale_ / 2, area.Right() * scale_ - scale_, area.Bottom() * scale_};
+
+    if (const auto tooltip = console_.TooltipBounds(now)) {
+        ExcludeClipRect(memoryDc_, tooltip->x * scale_, tooltip->y * scale_, tooltip->Right() * scale_, tooltip->Bottom() * scale_);
+    }
+    const HGDIOBJ previousFont = SelectObject(memoryDc_, arabicFont_);
+    SetBkMode(memoryDc_, TRANSPARENT);
+    SetTextColor(memoryDc_, RGB(palette::kInk.r, palette::kInk.g, palette::kInk.b));
+    DrawTextW(memoryDc_, overlay->text.data(), static_cast<int>(overlay->text.size()), &bounds,
+              DT_RIGHT | DT_WORDBREAK | DT_RTLREADING | DT_NOPREFIX);
+    SelectObject(memoryDc_, previousFont);
+    SelectClipRgn(memoryDc_, nullptr);
+    GdiFlush();
+
+    const int width = art_.Width() * scale_;
+    for (int y = area.y * scale_; y < area.Bottom() * scale_; ++y) {
+        for (int x = area.x * scale_; x < area.Right() * scale_; ++x) {
+            bits_[static_cast<size_t>(y) * width + x] |= 0xFF000000;
+        }
+    }
+}
+
+void MainWindow::Present()
+{
+    SIZE size{art_.Width() * scale_, art_.Height() * scale_};
+    POINT origin{};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(window_, nullptr, nullptr, &size, memoryDc_, &origin, 0, &blend, ULW_ALPHA);
+}
+
+LRESULT MainWindow::HitTest(LPARAM lParam)
+{
+    const Point point = ScreenToArt(lParam);
+    if (console_.HitTest(point).control != Control::None) {
+        return HTCLIENT;
+    }
+    return art_.Pixel(point.x, point.y).a > 0 ? HTCAPTION : HTTRANSPARENT;
+}
+
+void MainWindow::OnKey(WPARAM key)
+{
+    Control control = Control::None;
+    switch (key) {
+    case VK_UP:
+        control = Control::Up;
+        break;
+    case VK_DOWN:
+        control = Control::Down;
+        break;
+    case VK_LEFT:
+        control = Control::Left;
+        break;
+    case VK_RIGHT:
+        control = Control::Right;
+        break;
+    case 'Z':
+    case VK_SPACE:
+        control = Control::ButtonA;
+        break;
+    case 'X':
+    case VK_F1:
+        control = Control::ButtonB;
+        break;
+    case VK_RETURN:
+        control = Control::Start;
+        break;
+    case 'Q':
+    case VK_PRIOR:
+        control = Control::ShoulderLeft;
+        break;
+    case 'E':
+    case VK_NEXT:
+        control = Control::ShoulderRight;
+        break;
+    case VK_ESCAPE:
+        console_.Escape();
+        return;
+    default:
+        return;
+    }
+    console_.Press(control, Now());
+}
+
+void MainWindow::ShowMenu(POINT screen)
+{
+    const HMENU menu = CreatePopupMenu();
+    const bool hasLog = !runner_.LastLogPath().empty();
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"KanonFix " KANONFIX_VERSION_TEXT);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (hasLog ? 0 : MF_GRAYED), kOpenLog, L"Open last log");
+    const UINT idleOnly = console_.IsBusy() ? MF_GRAYED : 0;
+    AppendMenuW(menu, MF_STRING | idleOnly, kRoutine, L"Tick routine repair");
+    AppendMenuW(menu, MF_STRING | idleOnly, kClearTicks, L"Untick everything");
+    AppendMenuW(menu, MF_STRING | (runner_.AutoRepair() ? MF_CHECKED : 0), kAutoRepair, L"Auto-repair what scans find");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (topmost_ ? MF_CHECKED : 0), kAlwaysOnTop, L"Always on top");
+    AppendMenuW(menu, MF_STRING, kMinimize, L"Minimize");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (console_.IsBusy() ? 0 : MF_GRAYED), kStop, L"Stop tasks");
+    AppendMenuW(menu, MF_STRING, kExit, L"Exit");
+
+    SetForegroundWindow(window_);
+    const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, window_, nullptr);
+    DestroyMenu(menu);
+
+    switch (command) {
+    case kOpenLog:
+        OpenLastLog();
+        break;
+    case kRoutine:
+        console_.SelectRoutine();
+        break;
+    case kClearTicks:
+        console_.ClearSelection();
+        break;
+    case kAutoRepair:
+        runner_.SetAutoRepair(!runner_.AutoRepair());
+        break;
+    case kAlwaysOnTop:
+        topmost_ = !topmost_;
+        SetWindowPos(window_, topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        break;
+    case kMinimize:
+        ShowWindow(window_, SW_MINIMIZE);
+        break;
+    case kStop:
+        runner_.Cancel();
+        break;
+    case kExit:
+        PostMessageW(window_, WM_CLOSE, 0, 0);
+        break;
+    default:
+        break;
+    }
+}
+
+void MainWindow::OpenLastLog() const
+{
+    // Opened with the user's own rights: an elevated ShellExecute would run whatever program the
+    // user's registry associates with .log files as administrator.
+    const std::filesystem::path log = runner_.LastLogPath();
+    const UniqueHandle userToken = UnelevatedUserToken();
+    if (log.empty() || !userToken) {
+        return;
+    }
+    const std::wstring notepad = (paths::SystemDirectory() / L"notepad.exe").wstring();
+    std::wstring commandLine = paths::Quoted(notepad) + L" " + paths::Quoted(log);
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION info{};
+    if (CreateProcessWithTokenW(userToken.Get(), 0, notepad.c_str(), commandLine.data(), 0, nullptr, nullptr, &startup, &info)) {
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+    }
+}
+
+bool MainWindow::ConfirmClose()
+{
+    if (!console_.IsBusy()) {
+        return true;
+    }
+    const int answer = MessageBoxW(window_, L"Tasks are still running. Stop them and exit?", kTitle, MB_YESNO | MB_ICONWARNING);
+    if (answer != IDYES) {
+        return false;
+    }
+    runner_.Cancel();
+    return true;
+}
+
+void MainWindow::SetPixelIcon()
+{
+    std::uint32_t* pixels = nullptr;
+    const HBITMAP color = CreateCanvasBitmap(kIconSize, kIconSize, &pixels);
+    const HBITMAP mask = CreateBitmap(kIconSize, kIconSize, 1, 1, nullptr);
+    if (!color || !mask) {
+        DeleteObject(color);
+        DeleteObject(mask);
+        return;
+    }
+
+    Canvas sprite(8, 8);
+    sprites::Draw(sprite, sprites::Icon(TaskIcon::Grass), sprites::IconTint(TaskTint::Grass), {0, 0});
+    constexpr int cell = kIconSize / 8;
+    for (int y = 0; y < kIconSize; ++y) {
+        for (int x = 0; x < kIconSize; ++x) {
+            pixels[y * kIconSize + x] = Premultiplied(sprite.Pixel(x / cell, y / cell));
+        }
+    }
+
+    ICONINFO info{};
+    info.fIcon = TRUE;
+    info.hbmColor = color;
+    info.hbmMask = mask;
+    icon_ = CreateIconIndirect(&info);
+    DeleteObject(color);
+    DeleteObject(mask);
+    if (icon_) {
+        SendMessageW(window_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_));
+        SendMessageW(window_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_));
+    }
+}
+
+}

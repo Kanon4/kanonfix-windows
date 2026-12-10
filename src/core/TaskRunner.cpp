@@ -1,0 +1,248 @@
+#include "core/TaskRunner.h"
+
+#include "core/Connectivity.h"
+#include "app/Version.h"
+#include "core/RunLog.h"
+#include "platform/Com.h"
+#include "platform/Text.h"
+
+#include <algorithm>
+#include <cctype>
+#include <exception>
+#include <format>
+#include <set>
+
+namespace kf {
+
+namespace {
+
+constexpr std::string_view kSafetyTask = "RESTORE";
+
+}
+
+class TaskRunner::Context final : public TaskContext {
+public:
+    Context(TaskRunner& runner, RunLog& log, std::string_view label)
+        : runner_(runner), log_(log), label_(text::Widen(label))
+    {
+    }
+
+    void SetProgress(int percent) override
+    {
+        const std::scoped_lock lock(runner_.mutex_);
+        runner_.state_.percent = std::clamp(percent, 0, 100);
+    }
+
+    void SetDetail(std::string_view detail) override
+    {
+        std::string upper(detail);
+        std::ranges::transform(upper, upper.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        const std::scoped_lock lock(runner_.mutex_);
+        runner_.state_.detail = std::move(upper);
+    }
+
+    void Log(std::wstring_view message) override { log_.Write(std::format(L"[{}] {}", label_, message)); }
+
+    [[nodiscard]] bool IsCancelled() const override { return runner_.IsCancelRequested(); }
+    [[nodiscard]] HANDLE CancelEvent() const override { return runner_.cancelEvent_.Get(); }
+    [[nodiscard]] bool IsOnline() override { return runner_.connectivity_.VerifyNow(); }
+
+private:
+    TaskRunner& runner_;
+    RunLog& log_;
+    std::wstring label_;
+};
+
+TaskRunner::TaskRunner(std::span<const TaskDefinition> catalog, Connectivity& connectivity)
+    : catalog_(catalog), connectivity_(connectivity), cancelEvent_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+{
+    state_.statuses.assign(catalog_.size(), TaskStatus::Idle);
+    state_.summaries.assign(catalog_.size(), {});
+    state_.addedByRepair.assign(catalog_.size(), false);
+}
+
+TaskRunner::~TaskRunner()
+{
+    Cancel();
+}
+
+bool TaskRunner::Start(std::vector<std::size_t> selection)
+{
+    const std::scoped_lock lock(mutex_);
+    if (state_.running || selection.empty()) {
+        return false;
+    }
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+
+    std::ranges::sort(selection);
+    ResetEvent(cancelEvent_.Get());
+
+    state_ = RunSnapshot{};
+    state_.running = true;
+    state_.total = selection.size();
+    state_.statuses.assign(catalog_.size(), TaskStatus::Idle);
+    state_.summaries.assign(catalog_.size(), {});
+    state_.addedByRepair.assign(catalog_.size(), false);
+    for (const std::size_t index : selection) {
+        state_.statuses[index] = TaskStatus::Pending;
+    }
+
+    worker_ = std::jthread([this, selection = std::move(selection)]() mutable { Execute(std::move(selection)); });
+    return true;
+}
+
+void TaskRunner::Cancel() noexcept
+{
+    SetEvent(cancelEvent_.Get());
+}
+
+RunSnapshot TaskRunner::Snapshot() const
+{
+    const std::scoped_lock lock(mutex_);
+    return state_;
+}
+
+std::filesystem::path TaskRunner::LastLogPath() const
+{
+    const std::scoped_lock lock(mutex_);
+    return logPath_;
+}
+
+void TaskRunner::Execute(std::vector<std::size_t> selection)
+{
+    const ComApartment apartment(COINIT_APARTMENTTHREADED);
+    RunLog log;
+    {
+        const std::scoped_lock lock(mutex_);
+        logPath_ = log.Path();
+    }
+    log.Write(L"KanonFix " KANONFIX_VERSION_TEXT);
+    log.Write(std::format(L"Run started with {} task(s), auto-repair {}", selection.size(), autoRepair_ ? L"on" : L"off"));
+
+    // Catalog order is execution order, and every repair sits after the scans that request it,
+    // so repairs added mid-run still run in the right place.
+    std::set<std::size_t> pending(selection.begin(), selection.end());
+    for (std::size_t step = 0; !pending.empty(); ++step) {
+        const std::size_t index = *pending.begin();
+        pending.erase(pending.begin());
+        const TaskDefinition& task = catalog_[index];
+        if (IsCancelRequested()) {
+            FinishTask(index, TaskOutcome::Cancelled());
+            continue;
+        }
+
+        BeginTask(step, index);
+        Context context(*this, log, task.info.label);
+        const TaskOutcome outcome = RunTask(task, context);
+        log.Write(std::format(L"[{}] {} {}", text::Widen(task.info.label), text::Widen(StatusName(outcome.status)),
+                              text::Widen(outcome.summary)));
+        FinishTask(index, outcome);
+
+        if (outcome.repairNeeded && autoRepair_) {
+            for (const std::size_t repair : QueueRepairs(task, index, log)) {
+                pending.insert(repair);
+            }
+        }
+    }
+
+    log.Write(L"Run finished");
+    const std::scoped_lock lock(mutex_);
+    state_.running = false;
+    state_.finished = true;
+    state_.current.reset();
+}
+
+std::vector<std::size_t> TaskRunner::QueueRepairs(const TaskDefinition& task, std::size_t index, RunLog& log)
+{
+    std::vector<std::string_view> labels;
+    for (const std::string_view repair : task.info.repairs) {
+        if (!repair.empty()) {
+            labels.push_back(repair);
+        }
+    }
+    if (labels.empty()) {
+        return {};
+    }
+    labels.insert(labels.begin(), kSafetyTask);
+
+    std::vector<std::size_t> queued;
+    const std::scoped_lock lock(mutex_);
+    for (const std::string_view label : labels) {
+        const auto repair = FindTask(label);
+        if (!repair || *repair <= index || state_.statuses[*repair] != TaskStatus::Idle) {
+            continue;
+        }
+        state_.statuses[*repair] = TaskStatus::Pending;
+        state_.addedByRepair[*repair] = true;
+        ++state_.total;
+        ++state_.repairsAdded;
+        queued.push_back(*repair);
+        log.Write(std::format(L"[AUTO] {} found a problem, added {}", text::Widen(task.info.label), text::Widen(label)));
+    }
+    return queued;
+}
+
+std::optional<std::size_t> TaskRunner::FindTask(std::string_view label) const noexcept
+{
+    for (std::size_t index = 0; index < catalog_.size(); ++index) {
+        if (catalog_[index].info.label == label) {
+            return index;
+        }
+    }
+    return std::nullopt;
+}
+
+TaskOutcome TaskRunner::RunTask(const TaskDefinition& task, Context& context)
+{
+    if (task.info.needsInternet && !connectivity_.VerifyNow()) {
+        context.Log(L"Skipped because the computer is offline");
+        return TaskOutcome::Skipped("NO NET");
+    }
+    try {
+        return task.run(context);
+    } catch (const std::exception& error) {
+        context.Log(L"Unexpected error: " + text::Widen(error.what()));
+        return TaskOutcome::Failed("ERROR");
+    }
+}
+
+void TaskRunner::BeginTask(std::size_t step, std::size_t index)
+{
+    const std::scoped_lock lock(mutex_);
+    state_.position = step + 1;
+    state_.current = index;
+    state_.percent = 0;
+    state_.detail.clear();
+    state_.statuses[index] = TaskStatus::Running;
+}
+
+void TaskRunner::FinishTask(std::size_t index, const TaskOutcome& outcome)
+{
+    const std::scoped_lock lock(mutex_);
+    state_.statuses[index] = outcome.status;
+    state_.summaries[index] = outcome.summary;
+    state_.restartRequired = state_.restartRequired || outcome.restartRequired;
+    switch (outcome.status) {
+    case TaskStatus::Warning:
+        ++state_.warnings;
+        break;
+    case TaskStatus::Failed:
+        ++state_.failures;
+        break;
+    case TaskStatus::Skipped:
+    case TaskStatus::Cancelled:
+        ++state_.skipped;
+        break;
+    default:
+        break;
+    }
+}
+
+bool TaskRunner::IsCancelRequested() const noexcept
+{
+    return WaitForSingleObject(cancelEvent_.Get(), 0) == WAIT_OBJECT_0;
+}
+
+}

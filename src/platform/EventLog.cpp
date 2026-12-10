@@ -1,0 +1,107 @@
+#include "platform/EventLog.h"
+
+#include <Windows.h>
+#include <winevt.h>
+
+#include <format>
+#include <map>
+#include <memory>
+
+namespace kf {
+
+namespace {
+
+struct EvtHandleDeleter {
+    void operator()(EVT_HANDLE handle) const noexcept { EvtClose(handle); }
+};
+
+using EvtHandle = std::unique_ptr<std::remove_pointer_t<EVT_HANDLE>, EvtHandleDeleter>;
+
+std::wstring LocalTimeText(ULONGLONG fileTime)
+{
+    FILETIME utc{static_cast<DWORD>(fileTime), static_cast<DWORD>(fileTime >> 32)};
+    SYSTEMTIME universal{};
+    SYSTEMTIME local{};
+    if (!FileTimeToSystemTime(&utc, &universal) || !SystemTimeToTzSpecificLocalTime(nullptr, &universal, &local)) {
+        return {};
+    }
+    return std::format(L"{:04}-{:02}-{:02} {:02}:{:02}", local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute);
+}
+
+std::wstring FormatEventMessage(EVT_HANDLE publisher, EVT_HANDLE event)
+{
+    DWORD used = 0;
+    EvtFormatMessage(publisher, event, 0, 0, nullptr, EvtFormatMessageEvent, 0, nullptr, &used);
+    if (used == 0) {
+        return {};
+    }
+    std::wstring message(used, L'\0');
+    EvtFormatMessage(publisher, event, 0, 0, nullptr, EvtFormatMessageEvent, used, message.data(), &used);
+    message.resize(wcsnlen(message.c_str(), message.size()));
+    return message;
+}
+
+class PublisherCache {
+public:
+    EVT_HANDLE Get(const std::wstring& provider)
+    {
+        auto [entry, inserted] = publishers_.try_emplace(provider);
+        if (inserted) {
+            entry->second.reset(EvtOpenPublisherMetadata(nullptr, provider.c_str(), nullptr, 0, 0));
+        }
+        return entry->second.get();
+    }
+
+private:
+    std::map<std::wstring, EvtHandle> publishers_;
+};
+
+bool ReadSystemValues(EVT_HANDLE context, EVT_HANDLE event, EventEntry& entry)
+{
+    DWORD used = 0;
+    DWORD count = 0;
+    EvtRender(context, event, EvtRenderEventValues, 0, nullptr, &used, &count);
+    if (used == 0) {
+        return false;
+    }
+    auto buffer = std::make_unique<EVT_VARIANT[]>(used / sizeof(EVT_VARIANT) + 1);
+    if (!EvtRender(context, event, EvtRenderEventValues, used, buffer.get(), &used, &count)) {
+        return false;
+    }
+    const EVT_VARIANT* values = buffer.get();
+    if (values[EvtSystemProviderName].Type == EvtVarTypeString) {
+        entry.provider = values[EvtSystemProviderName].StringVal;
+    }
+    entry.id = values[EvtSystemEventID].UInt16Val;
+    entry.time = LocalTimeText(values[EvtSystemTimeCreated].FileTimeVal);
+    return true;
+}
+
+}
+
+std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstring& xpath, std::size_t maximum)
+{
+    std::vector<EventEntry> entries;
+    const EvtHandle query(EvtQuery(nullptr, channel.c_str(), xpath.c_str(), EvtQueryChannelPath | EvtQueryReverseDirection));
+    const EvtHandle context(EvtCreateRenderContext(0, nullptr, EvtRenderContextSystem));
+    if (!query || !context) {
+        return entries;
+    }
+
+    PublisherCache publishers;
+    EVT_HANDLE batch[16]{};
+    DWORD returned = 0;
+    while (entries.size() < maximum && EvtNext(query.get(), static_cast<DWORD>(std::size(batch)), batch, INFINITE, 0, &returned)) {
+        for (DWORD index = 0; index < returned; ++index) {
+            const EvtHandle event(batch[index]);
+            EventEntry entry;
+            if (entries.size() < maximum && ReadSystemValues(context.get(), event.get(), entry)) {
+                entry.message = FormatEventMessage(publishers.Get(entry.provider), event.get());
+                entries.push_back(std::move(entry));
+            }
+        }
+    }
+    return entries;
+}
+
+}

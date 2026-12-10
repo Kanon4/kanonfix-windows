@@ -1,0 +1,38 @@
+#include <winres.h>
+
+#include "app/Version.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION KANONFIX_VERSION_MAJOR, KANONFIX_VERSION_MINOR, KANONFIX_VERSION_PATCH, KANONFIX_VERSION_BUILD
+ PRODUCTVERSION KANONFIX_VERSION_MAJOR, KANONFIX_VERSION_MINOR, KANONFIX_VERSION_PATCH, KANONFIX_VERSION_BUILD
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Kanon"
+            VALUE "FileDescription", "KanonFix - Windows repair console"
+            VALUE "FileVersion", KANONFIX_FILE_VERSION_TEXT
+            VALUE "InternalName", "KanonFix"
+            VALUE "LegalCopyright", KANONFIX_COPYRIGHT
+            VALUE "OriginalFilename", "KanonFix.exe"
+            VALUE "ProductName", KANONFIX_PRODUCT_NAME
+            VALUE "ProductVersion", KANONFIX_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

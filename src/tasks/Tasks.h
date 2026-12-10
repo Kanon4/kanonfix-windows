@@ -1,0 +1,39 @@
+#pragma once
+
+#include "core/Task.h"
+
+namespace kf::tasks {
+
+TaskOutcome ScanComponentStore(TaskContext& context);
+TaskOutcome VerifySystemFiles(TaskContext& context);
+TaskOutcome ScanSystemDrive(TaskContext& context);
+TaskOutcome ReadDriveHealth(TaskContext& context);
+TaskOutcome ReviewDiskEvents(TaskContext& context);
+TaskOutcome ReviewDrivers(TaskContext& context);
+TaskOutcome ReviewCrashes(TaskContext& context);
+
+TaskOutcome CreateRestorePoint(TaskContext& context);
+TaskOutcome RepairComponentStore(TaskContext& context);
+TaskOutcome RepairSystemFiles(TaskContext& context);
+TaskOutcome ScheduleDiskRepair(TaskContext& context);
+TaskOutcome ResetWindowsUpdate(TaskContext& context);
+TaskOutcome RebuildIconCache(TaskContext& context);
+TaskOutcome ScheduleMemoryTest(TaskContext& context);
+
+TaskOutcome CleanUserTemp(TaskContext& context);
+TaskOutcome CleanWindowsTemp(TaskContext& context);
+TaskOutcome CleanUpdateCache(TaskContext& context);
+TaskOutcome CleanComponentStore(TaskContext& context);
+TaskOutcome EmptyRecycleBin(TaskContext& context);
+TaskOutcome CleanCrashReports(TaskContext& context);
+TaskOutcome CleanDeliveryOptimization(TaskContext& context);
+
+TaskOutcome ResetNetworkStack(TaskContext& context);
+TaskOutcome FlushDns(TaskContext& context);
+TaskOutcome SyncClock(TaskContext& context);
+TaskOutcome UpdateDefender(TaskContext& context);
+TaskOutcome RunDefenderScan(TaskContext& context);
+TaskOutcome UpdateDrivers(TaskContext& context);
+TaskOutcome UpdateApps(TaskContext& context);
+
+}
