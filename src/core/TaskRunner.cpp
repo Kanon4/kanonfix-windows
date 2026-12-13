@@ -271,7 +271,7 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     }
 
     log.Write(L"Run finished");
-    const std::scoped_lock lock(mutex_);
+    std::unique_lock lock(mutex_);
     ++revision_;
     state_.elapsedMs = GetTickCount64() - start;
     if (storageRisk) state_.advice = "BACK UP NOW - REPAIRS PAUSED";
@@ -282,6 +282,13 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     else if (crashes) state_.advice = "REVIEW STOP CODES IN LOG";
     else if (state_.failures || state_.warnings || state_.skipped) state_.advice = "REVIEW TASK RESULTS AND LOG";
     else state_.advice = "SELECTED CHECKS COMPLETE";
+    const auto completed = state_;
+    lock.unlock();
+    const bool saved = WriteReports(log.Path(), completed, catalog_);
+    log.Write(saved ? L"Run reports saved" : L"Run reports unavailable");
+    lock.lock();
+    ++revision_;
+    state_.reportsReady = saved;
     state_.running = false;
     state_.finished = true;
     state_.current.reset();

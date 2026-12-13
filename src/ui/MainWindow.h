@@ -41,7 +41,7 @@ private:
     LRESULT HitTest(LPARAM lParam);
     void OnKey(WPARAM key);
     void ShowMenu(POINT screen);
-    void OpenLastLog() const;
+    void OpenLastLog(bool summary = false) const;
     bool ConfirmClose();
     void SetPixelIcon();
 

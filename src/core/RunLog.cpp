@@ -9,6 +9,8 @@
 #include <sddl.h>
 
 #include <format>
+#include "core/TaskRunner.h"
+#include "app/Version.h"
 
 namespace kf {
 
@@ -112,4 +114,80 @@ void RunLog::Write(std::wstring_view line)
     if (line.starts_with(L"Run ") || line.starts_with(L"[AUTO]")) file_.flush();
 }
 
+
+namespace {
+std::string Json(std::string_view s)
+{
+    std::string result = "\"";
+    for (unsigned char ch : s) {
+        if (ch == '"' || ch == '\\') result += '\\';
+        if (ch < 32) result += std::format("\\u{:04x}", ch);
+        else result += static_cast<char>(ch);
+    }
+    return result + "\"";
+}
+
+std::string Html(std::string_view s)
+{
+    std::string value;
+    for (const char ch : s) {
+        if (ch == '&') value += "&amp;";
+        else if (ch == '<') value += "&lt;";
+        else if (ch == '>') value += "&gt;";
+        else value += ch;
+    }
+    return value;
+}
+
+bool Save(std::filesystem::path path, const wchar_t* extension, const std::string& data)
+{
+    path.replace_extension(extension);
+    UniqueHandle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                   FILE_FLAG_OPEN_REPARSE_POINT | FILE_ATTRIBUTE_NORMAL, nullptr));
+    DWORD written{};
+    return file && WriteFile(file.Get(), data.data(), static_cast<DWORD>(data.size()), &written, nullptr) && written == data.size();
+}
+}
+
+bool WriteReports(const std::filesystem::path& log, const RunSnapshot& run, std::span<const TaskDefinition> catalog)
+{
+    if (log.empty()) return false;
+    const auto title = std::format("KanonFix {} / {}", KANONFIX_VERSION_TEXT, log.stem().string());
+    std::string txt = title + "\r\n" + run.advice + "\r\n";
+    std::string html = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<meta http-equiv=Content-Security-Policy content=\"default-src 'none';style-src 'unsafe-inline'\">"
+        "<title>KanonFix</title><style>body{background:#1d1d24;color:#fff8dc;font:16px/1.6 system-ui;margin:5% auto;padding:1em;max-width:54em}"
+        "h1,th{color:#c4cfa1}table{width:100%;text-align:left;border-collapse:collapse}td,th{padding:.6em;border-bottom:1px solid #555562}"
+        "p{color:#ffcc65}tr:hover{background:#383843}</style><h1>" + Html(title) + "</h1><p>" + Html(run.advice) + "</p>";
+    auto totals = std::format("{} tasks / {} warnings / {} failed / {} skipped / {} ms / Restart: {}",
+                              run.total, run.warnings, run.failures, run.skipped, run.elapsedMs, run.restartRequired ? "yes" : "no");
+    txt += totals + "\r\n\r\n";
+    html += Html(totals) + "<table><tr><th>Task<th>Status<th>Result<th>ms";
+    std::string json = std::format(R"({{"version":"{}","elapsedMs":{},"restart":{},"advice":{},"tasks":[)",
+                                    KANONFIX_VERSION_TEXT, run.elapsedMs, run.restartRequired, Json(run.advice));
+    bool first = true;
+    for (size_t i = 0; i < catalog.size(); ++i) {
+        if (run.statuses[i] == TaskStatus::Idle) continue;
+        auto label = catalog[i].info.label;
+        auto status = StatusName(run.statuses[i]);
+        const auto& result = run.summaries[i];
+        if (!first) json += ',';
+        first = false;
+        json += std::format(R"({{"name":{},"status":{},"result":{},"automatic":{},"ms":{}}})",
+                            Json(label), Json(status), Json(result), run.addedByRepair[i], run.durationMs[i]);
+        txt += std::format("{:10} {:10} {:24} {} ms\r\n", label, status, result, run.durationMs[i]);
+        html += std::format("<tr><td>{}<td>{}<td>{}<td>{}", Html(label), Html(status), Html(result), run.durationMs[i]);
+    }
+    json += "],\"findings\":[";
+    html += "</table><h2>Details</h2>";
+    first = true;
+    for (const auto& line : run.findings) {
+        txt += line + "\r\n";
+        html += "<div>" + Html(line) + "</div>";
+        if (!first) json += ',';
+        first = false;
+        json += Json(line);
+    }
+    return Save(log, L".txt", txt) && Save(log, L".json", json + "]}") && Save(log, L".html", html);
+}
 }

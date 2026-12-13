@@ -39,6 +39,7 @@ struct RunSnapshot {
     std::size_t skipped = 0;
     std::size_t repairsAdded = 0;
     bool restartRequired = false;
+    bool reportsReady = false;
 };
 
 class TaskRunner {

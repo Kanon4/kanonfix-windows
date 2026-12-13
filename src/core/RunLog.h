@@ -1,11 +1,16 @@
 #pragma once
 
 #include <filesystem>
+#include "core/Task.h"
+#include <span>
 #include <fstream>
 #include <mutex>
 #include <string_view>
 
 namespace kf {
+
+struct RunSnapshot;
+bool WriteReports(const std::filesystem::path& log, const RunSnapshot& run, std::span<const TaskDefinition> catalog);
 
 class RunLog {
 public:

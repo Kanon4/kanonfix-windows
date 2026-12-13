@@ -22,7 +22,7 @@ constexpr double kLcdGridShade = 0.92;
 constexpr int kIconSize = 32;
 constexpr wchar_t kTitle[] = L"KanonFix";
 
-enum MenuCommand : UINT { kOpenLog = 1, kRoutine, kClearTicks, kAutoRepair, kAlwaysOnTop, kMinimize, kStop, kExit };
+enum MenuCommand : UINT { kOpenLog = 1, kReports, kRoutine, kClearTicks, kAutoRepair, kAlwaysOnTop, kMinimize, kStop, kExit };
 
 std::uint32_t Premultiplied(Rgba color, double shade = 1.0)
 {
@@ -383,6 +383,7 @@ void MainWindow::ShowMenu(POINT screen)
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"KanonFix " KANONFIX_VERSION_TEXT);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (hasLog ? 0 : MF_GRAYED), kOpenLog, L"Open last log");
+    AppendMenuW(menu, MF_STRING | (runner_.Snapshot().reportsReady ? 0 : MF_GRAYED), kReports, L"Show reports (TXT, HTML, JSON)");
     const UINT idleOnly = console_.IsBusy() ? MF_GRAYED : 0;
     AppendMenuW(menu, MF_STRING | idleOnly, kRoutine, L"Scan only (disable auto-repair)");
     AppendMenuW(menu, MF_STRING | idleOnly, kClearTicks, L"Untick everything");
@@ -399,6 +400,13 @@ void MainWindow::ShowMenu(POINT screen)
     DestroyMenu(menu);
 
     switch (command) {
+    case kReports: {
+        auto path = runner_.LastLogPath();
+        if (path.empty()) break;
+        const auto message = L"Saved next to this log:\n" + path.wstring() + L"\n\nOpen the text summary?";
+        if (MessageBoxW(window_, message.c_str(), kTitle, MB_YESNO) == IDYES) OpenLastLog(true);
+        break;
+    }
     case kOpenLog:
         OpenLastLog();
         break;
@@ -430,11 +438,12 @@ void MainWindow::ShowMenu(POINT screen)
     }
 }
 
-void MainWindow::OpenLastLog() const
+void MainWindow::OpenLastLog(bool summary) const
 {
     // Opened with the user's own rights: an elevated ShellExecute would run whatever program the
     // user's registry associates with .log files as administrator.
-    const std::filesystem::path log = runner_.LastLogPath();
+    auto log = runner_.LastLogPath();
+    if (summary && !log.empty()) log.replace_extension(L".txt");
     const UniqueHandle userToken = UnelevatedUserToken();
     if (log.empty() || !userToken) {
         return;
