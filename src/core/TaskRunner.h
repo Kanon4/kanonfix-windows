@@ -67,7 +67,7 @@ private:
     std::span<const TaskDefinition> catalog_;
     Connectivity& connectivity_;
     UniqueHandle cancelEvent_;
-    std::atomic<bool> autoRepair_{true};
+    std::atomic<bool> autoRepair_{false};
 
     mutable std::mutex mutex_;
     RunSnapshot state_;

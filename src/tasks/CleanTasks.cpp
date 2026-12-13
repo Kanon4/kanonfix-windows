@@ -31,6 +31,7 @@ CleanFilter OlderThan(std::chrono::hours age)
 TaskOutcome ReportCleaning(TaskContext& context, const CleanStats& stats)
 {
     context.Log(std::format(L"Deleted {} file(s), {} in use and skipped", stats.filesDeleted, stats.filesSkipped));
+    if (stats.filesSkipped) return TaskOutcome::Warning(std::format("{} SKIPPED", stats.filesSkipped));
     return TaskOutcome::Ok(FreedSummary(stats.bytesFreed));
 }
 
@@ -113,13 +114,13 @@ TaskOutcome CleanCrashReports(TaskContext& context)
     CleanStats stats;
     for (const auto& folder : {sharedReports / L"ReportArchive", sharedReports / L"ReportQueue", sharedReports / L"Temp",
                                windows / L"LiveKernelReports"}) {
-        stats += DeleteContents(folder);
+        stats += DeleteContents(folder, OlderThan(kThirtyDays));
     }
     if (const UserImpersonation user; user.IsActive()) {
         const std::filesystem::path local = paths::LocalAppData();
         const std::filesystem::path userReports = local / L"Microsoft" / L"Windows" / L"WER";
         for (const auto& folder : {userReports / L"ReportArchive", userReports / L"ReportQueue", local / L"CrashDumps"}) {
-            stats += DeleteContents(folder);
+            stats += DeleteContents(folder, OlderThan(kThirtyDays));
         }
     }
     context.SetProgress(60);
@@ -127,7 +128,6 @@ TaskOutcome CleanCrashReports(TaskContext& context)
     CleanFilter oldDumps = OlderThan(kThirtyDays);
     oldDumps.accepts = [](std::wstring_view name) { return text::EndsWithInsensitive(name, L".dmp"); };
     stats += DeleteContents(windows / L"Minidump", oldDumps);
-    stats += DeleteSingleFile(windows / L"MEMORY.DMP");
     return ReportCleaning(context, stats);
 }
 

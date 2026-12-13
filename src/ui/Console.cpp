@@ -290,7 +290,20 @@ void Console::StartRun(double now)
         Flash("PICK A TASK", now);
         return;
     }
+    std::wstring plan;
+    bool changes = runner_.AutoRepair();
+    for (const auto index : selection) {
+        const auto& info = catalog_[index].info;
+        if (info.page == TaskPage::Scan) continue;
+        changes = true;
+        plan += std::wstring(info.label.begin(), info.label.end()) + L"  ";
+        plan += std::wstring(info.helpEnglish.begin(), info.helpEnglish.end()) + L"\n";
+    }
+    if (runner_.AutoRepair()) plan += L"Auto: RESTORE then DISM / SFC if needed.\n";
+    if (changes && MessageBoxW(GetActiveWindow(), (plan + L"\nChanges may be permanent. Continue?").c_str(),
+                               L"KanonFix - Review changes", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
     if (runner_.Start(std::move(selection))) {
+        snapshot_ = runner_.Snapshot();
         showResults_ = true;
         flashUntil_ = 0.0;
     }
@@ -355,7 +368,7 @@ LcdContent Console::ScreenContent() const
     const std::size_t checked = CheckedCount();
     content.message = "PRESS START";
     if (IsRoutineSelection()) {
-        content.subMessage = "ROUTINE REPAIR";
+        content.subMessage = "SCAN ONLY";
     } else {
         content.subMessage = checked > 0 ? std::format("{} TASKS SET", checked) : "A: SELECT";
     }
@@ -533,7 +546,7 @@ TooltipTarget Console::TaskTooltip(std::size_t task) const
         text += "\nFINISHES AFTER A RESTART";
     }
     if (info.routine) {
-        text += "\nPART OF ROUTINE REPAIR";
+        text += "\nPART OF SCAN ONLY";
     }
     return {text};
 }

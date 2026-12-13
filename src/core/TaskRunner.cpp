@@ -77,6 +77,8 @@ bool TaskRunner::Start(std::vector<std::size_t> selection)
     }
 
     std::ranges::sort(selection);
+    selection.erase(std::unique(selection.begin(), selection.end()), selection.end());
+    if (selection.back() >= catalog_.size() || !cancelEvent_) return false;
     ResetEvent(cancelEvent_.Get());
 
     state_ = RunSnapshot{};
@@ -124,6 +126,9 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     // Catalog order is execution order, and every repair sits after the scans that request it,
     // so repairs added mid-run still run in the right place.
     std::set<std::size_t> pending(selection.begin(), selection.end());
+    bool protectedRun = false;
+    bool storageRisk = false;
+    bool componentFailed = false;
     for (std::size_t step = 0; !pending.empty(); ++step) {
         const std::size_t index = *pending.begin();
         pending.erase(pending.begin());
@@ -135,7 +140,25 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
 
         BeginTask(step, index);
         Context context(*this, log, task.info.label);
-        const TaskOutcome outcome = RunTask(task, context);
+        bool automatic;
+        {
+            const std::scoped_lock lock(mutex_);
+            automatic = state_.addedByRepair[index];
+        }
+        const auto label = task.info.label;
+        TaskOutcome outcome;
+        if (storageRisk && task.info.page != TaskPage::Scan) {
+            outcome = TaskOutcome::Skipped("BACK UP FIRST");
+        } else if (automatic && label != kSafetyTask && !protectedRun) {
+            outcome = TaskOutcome::Skipped("NO RESTORE");
+        } else if (label == "SFC FIX" && componentFailed) {
+            outcome = TaskOutcome::Skipped("DISM FAILED");
+        } else {
+            outcome = RunTask(task, context);
+        }
+        if (label == kSafetyTask) protectedRun = outcome.status == TaskStatus::Ok;
+        if (label == "SMART") storageRisk = outcome.summary == "BACKUP NOW";
+        if (label == "DISM FIX") componentFailed = outcome.status != TaskStatus::Ok;
         log.Write(std::format(L"[{}] {} {}", text::Widen(task.info.label), text::Widen(StatusName(outcome.status)),
                               text::Widen(outcome.summary)));
         FinishTask(index, outcome);

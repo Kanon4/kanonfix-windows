@@ -277,9 +277,11 @@ TaskOutcome CreateRestorePoint(TaskContext& context)
 
     point.dwEventType = END_SYSTEM_CHANGE;
     point.llSequenceNumber = status.llSequenceNumber;
-    SRSetRestorePointW(&point, &status);
+    if (!SRSetRestorePointW(&point, &status) || status.nStatus != ERROR_SUCCESS) {
+        return TaskOutcome::Failed("RESTORE ERROR");
+    }
     context.Log(L"Windows creates at most one restore point per 24 hours, so a recent one may be reused.");
-    return TaskOutcome::Ok("CREATED");
+    return TaskOutcome::Ok("POINT READY");
 }
 
 TaskOutcome RepairComponentStore(TaskContext& context)

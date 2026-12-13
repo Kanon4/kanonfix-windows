@@ -368,9 +368,9 @@ void MainWindow::ShowMenu(POINT screen)
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (hasLog ? 0 : MF_GRAYED), kOpenLog, L"Open last log");
     const UINT idleOnly = console_.IsBusy() ? MF_GRAYED : 0;
-    AppendMenuW(menu, MF_STRING | idleOnly, kRoutine, L"Tick routine repair");
+    AppendMenuW(menu, MF_STRING | idleOnly, kRoutine, L"Scan only (disable auto-repair)");
     AppendMenuW(menu, MF_STRING | idleOnly, kClearTicks, L"Untick everything");
-    AppendMenuW(menu, MF_STRING | (runner_.AutoRepair() ? MF_CHECKED : 0), kAutoRepair, L"Auto-repair what scans find");
+    AppendMenuW(menu, MF_STRING | idleOnly | (runner_.AutoRepair() ? MF_CHECKED : 0), kAutoRepair, L"Auto-repair what scans find");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (topmost_ ? MF_CHECKED : 0), kAlwaysOnTop, L"Always on top");
     AppendMenuW(menu, MF_STRING, kMinimize, L"Minimize");
@@ -387,6 +387,7 @@ void MainWindow::ShowMenu(POINT screen)
         OpenLastLog();
         break;
     case kRoutine:
+        runner_.SetAutoRepair(false);
         console_.SelectRoutine();
         break;
     case kClearTicks:

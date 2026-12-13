@@ -254,7 +254,7 @@ TaskOutcome ScanComponentStore(TaskContext& context)
     case ImageHealth::Repairable:
         return TaskOutcome::Warning("REPAIRABLE").WithRepair();
     case ImageHealth::NotRepairable:
-        return TaskOutcome::Failed("NOT REPAIRABLE").WithRepair();
+        return TaskOutcome::Failed("NOT REPAIRABLE");
     case ImageHealth::Unknown:
         break;
     }
@@ -304,7 +304,7 @@ TaskOutcome ScanSystemDrive(TaskContext& context)
     case 1:
         return TaskOutcome::Ok("FIXED ONLINE");
     case 3:
-        return TaskOutcome::Warning("NEEDS DISK FIX").WithRepair();
+        return TaskOutcome::Warning("NEEDS REVIEW");
     default:
         return TaskOutcome::Failed("CHKDSK ERROR");
     }
@@ -337,7 +337,7 @@ TaskOutcome ReadDriveHealth(TaskContext& context)
 
         if (health == kHealthUnhealthy) {
             ++failing;
-        } else if (health == kHealthWarning || counters.wear.value_or(0) >= kWornOutPercent) {
+        } else if (health != kHealthy || counters.wear.value_or(0) >= kWornOutPercent) {
             ++warnings;
         } else {
             ++healthy;
@@ -384,7 +384,7 @@ TaskOutcome ReviewDiskEvents(TaskContext& context)
                     L"Run chkdsk X: /f on it the next time you plug it in.");
         return TaskOutcome::Warning("REMOVED DISK");
     }
-    return TaskOutcome::Warning(std::format("{} DISK ERRORS", onConnected)).WithRepair();
+    return TaskOutcome::Warning(std::format("{} DISK ERRORS", onConnected));
 }
 
 TaskOutcome ReviewDrivers(TaskContext& context)
@@ -412,12 +412,14 @@ TaskOutcome ReviewDrivers(TaskContext& context)
         ++problems;
         context.Log(std::format(L"{}: code {}, {}", DeviceName(devices, device), problem, ProblemDescription(problem)));
     }
+    const bool complete = GetLastError() == ERROR_NO_MORE_ITEMS;
     SetupDiDestroyDeviceInfoList(devices);
+    if (!complete) return TaskOutcome::Failed("DEVICE QUERY");
 
     if (disabled > 0) {
         context.Log(std::format(L"{} device(s) are disabled by the user", disabled));
     }
-    return problems == 0 ? TaskOutcome::Ok("ALL WORKING") : TaskOutcome::Warning(std::format("{} DEVICE ERR", problems)).WithRepair();
+    return problems == 0 ? TaskOutcome::Ok("ALL WORKING") : TaskOutcome::Warning(std::format("{} DEVICE ERR", problems));
 }
 
 TaskOutcome ReviewCrashes(TaskContext& context)

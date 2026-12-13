@@ -194,6 +194,8 @@ CleanStats DeleteContents(const std::filesystem::path& folder, const CleanFilter
     CleanStats stats;
     if (const UniqueHandle root = OpenRoot(folder, 0)) {
         CleanFolder(root.Get(), filter, stats);
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {
+        ++stats.filesSkipped;
     }
     return stats;
 }

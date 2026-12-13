@@ -1,4 +1,5 @@
 #include "platform/EventLog.h"
+#include <stdexcept>
 
 #include <Windows.h>
 #include <winevt.h>
@@ -85,22 +86,32 @@ std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstr
     const EvtHandle query(EvtQuery(nullptr, channel.c_str(), xpath.c_str(), EvtQueryChannelPath | EvtQueryReverseDirection));
     const EvtHandle context(EvtCreateRenderContext(0, nullptr, EvtRenderContextSystem));
     if (!query || !context) {
-        return entries;
+        throw std::runtime_error("Event log unavailable");
     }
 
     PublisherCache publishers;
     EVT_HANDLE batch[16]{};
     DWORD returned = 0;
-    while (entries.size() < maximum && EvtNext(query.get(), static_cast<DWORD>(std::size(batch)), batch, INFINITE, 0, &returned)) {
+    bool incomplete = false;
+    while (entries.size() < maximum) {
+        if (!EvtNext(query.get(), static_cast<DWORD>(std::size(batch)), batch, 5000, 0, &returned)) {
+            if (GetLastError() != ERROR_NO_MORE_ITEMS) {
+                throw std::runtime_error("Event enumeration incomplete");
+            }
+            break;
+        }
         for (DWORD index = 0; index < returned; ++index) {
             const EvtHandle event(batch[index]);
             EventEntry entry;
             if (entries.size() < maximum && ReadSystemValues(context.get(), event.get(), entry)) {
                 entry.message = FormatEventMessage(publishers.Get(entry.provider), event.get());
                 entries.push_back(std::move(entry));
+            } else if (entries.size() < maximum) {
+                incomplete = true;
             }
         }
     }
+    if (incomplete) throw std::runtime_error("Unreadable event");
     return entries;
 }
 
