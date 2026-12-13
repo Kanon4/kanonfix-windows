@@ -211,4 +211,51 @@ TaskOutcome SpacePreview(TaskContext& c)
     c.Finding(L"INCLUDES RECENT AND LOCKED FILES");
     return TaskOutcome::Ok(text::FormatBytes(bytes + local));
 }
+
+namespace {
+TaskOutcome RestartService(TaskContext& c, const wchar_t* name)
+{
+    c.Log(std::wstring(L"Restarting ") + name);
+    services::PauseGroup group;
+    if (!group.Pause(name)) return TaskOutcome::Failed("STOP FAILED");
+    if (!group.Resume() || !services::Start(name)) return TaskOutcome::Failed("START FAILED");
+    return TaskOutcome::Ok("RUNNING");
+}
+}
+TaskOutcome AudioFix(TaskContext& c) { return RestartService(c, L"Audiosrv"); }
+TaskOutcome PrintFix(TaskContext& c) { return RestartService(c, L"Spooler"); }
+TaskOutcome SearchFix(TaskContext& c) { return RestartService(c, L"WSearch"); }
+TaskOutcome BluetoothFix(TaskContext& c) { return RestartService(c, L"bthserv"); }
+TaskOutcome FontFix(TaskContext& c) { return RestartService(c, L"FontCache"); }
+
+TaskOutcome StoreFix(TaskContext& c)
+{
+    auto token = UnelevatedUserToken();
+    if (!token) return TaskOutcome::Skipped("NO USER");
+    auto app = paths::SystemDirectory() / L"WSReset.exe";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessWithTokenW(token.Get(), 0, app.c_str(), nullptr, 0, nullptr, nullptr, &startup, &pi))
+        return TaskOutcome::Failed("STORE ERROR");
+    UniqueHandle thread(pi.hThread), process(pi.hProcess);
+    const HANDLE waits[] = {process.Get(), c.CancelEvent()};
+    if (WaitForMultipleObjects(2, waits, FALSE, 120000) != WAIT_OBJECT_0) return TaskOutcome::Warning("CHECK STORE");
+    DWORD code = 1;
+    return GetExitCodeProcess(process.Get(), &code) && !code ? TaskOutcome::Ok("RESET DONE") : TaskOutcome::Failed("STORE ERROR");
+}
+
+TaskOutcome UsbCheck(TaskContext& c)
+{
+    const WmiConnection wmi(L"ROOT\\CIMV2");
+    auto devices = wmi.Query(L"SELECT Name,ConfigManagerErrorCode FROM Win32_PnPEntity WHERE PNPClass='USB'");
+    int errors = 0;
+    for (const auto& item : devices) {
+        auto code = Number(item.Get(), L"ConfigManagerErrorCode");
+        if (code != L"0") ++errors;
+        c.Finding(L"USB CODE " + code + L" " + WmiString(item.Get(), L"Name"));
+    }
+    if (devices.empty()) return TaskOutcome::Warning("NO USB");
+    return errors ? TaskOutcome::Warning("CHECK USB") : TaskOutcome::Ok(std::format("{} DEVICES", devices.size()));
+}
 }

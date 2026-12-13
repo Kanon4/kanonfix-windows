@@ -66,8 +66,8 @@ TaskOutcome CleanWindowsTemp(TaskContext& context)
 TaskOutcome CleanUpdateCache(TaskContext& context)
 {
     context.SetDetail("STOPPING UPDATE");
-    services::Stop(L"wuauserv");
-    services::Stop(L"bits");
+    services::PauseGroup paused;
+    if (!paused.Pause(L"wuauserv") || !paused.Pause(L"bits")) return TaskOutcome::Failed("SERVICE BUSY");
     context.SetProgress(30);
 
     context.SetDetail("CLEANING");
@@ -75,8 +75,7 @@ TaskOutcome CleanUpdateCache(TaskContext& context)
     context.SetProgress(80);
 
     context.SetDetail("STARTING UPDATE");
-    services::Start(L"bits");
-    services::Start(L"wuauserv");
+    if (!paused.Resume()) return TaskOutcome::Failed("SERVICE ERROR");
     return ReportCleaning(context, stats);
 }
 
@@ -143,7 +142,7 @@ TaskOutcome CleanDeliveryOptimization(TaskContext& context)
     const std::wstring powershell =
         paths::Quoted(paths::SystemDirectory() / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe");
     const ProcessResult result = RunTool(
-        context, powershell + L" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command Delete-DeliveryOptimizationCache -Force");
+        context, powershell + L" -NoProfile -NonInteractive -Command \"Import-Module (Join-Path $PSHOME 'Modules\\DeliveryOptimization\\DeliveryOptimization.psd1') -ErrorAction Stop; DeliveryOptimization\\Delete-DeliveryOptimizationCache -Force -ErrorAction Stop\"");
     if (result.cancelled) {
         return TaskOutcome::Cancelled();
     }

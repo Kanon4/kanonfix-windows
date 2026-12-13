@@ -3,6 +3,14 @@
 #include "core/Task.h"
 
 namespace kf::tasks {
+TaskOutcome AudioFix(TaskContext& context);
+TaskOutcome PrintFix(TaskContext& context);
+TaskOutcome SearchFix(TaskContext& context);
+TaskOutcome BluetoothFix(TaskContext& context);
+TaskOutcome FontFix(TaskContext& context);
+TaskOutcome StoreFix(TaskContext& context);
+TaskOutcome UsbCheck(TaskContext& context);
+
 TaskOutcome Performance(TaskContext& context);
 TaskOutcome Startup(TaskContext& context);
 TaskOutcome Volumes(TaskContext& context);

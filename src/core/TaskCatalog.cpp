@@ -56,7 +56,7 @@ constexpr TaskDefinition kTasks[] = {
               .helpEnglish = "Free space and TRIM for each fixed volume.",
               .helpArabic = L"المساحة الفاضية ودعم تريم لكل قسم."},
      .run = tasks::Volumes},
-    {.info = {.label = "TEMP SIZE", .page = TaskPage::Diagnose, .icon = TaskIcon::Trash, .tint = TaskTint::Gray,
+    {.info = {.label = "TMP SIZE", .page = TaskPage::Diagnose, .icon = TaskIcon::Trash, .tint = TaskTint::Gray,
               .helpEnglish = "Measures temp folders including locked and new files.",
               .helpArabic = L"بيحسب حجم الملفات المؤقتة بما فيها المقفولة والحديثة."},
      .run = tasks::SpacePreview},
@@ -173,6 +173,35 @@ constexpr TaskDefinition kTasks[] = {
               .helpEnglish = "Updates installed apps with winget and accepts their licenses.",
               .helpArabic = L"بيحدّث البرامج المتثبتة عن طريق winget وبيوافق على تراخيصها."},
      .run = tasks::UpdateApps},
+
+    {.info = {.label = "AUDIO", .page = TaskPage::Tools, .icon = TaskIcon::Gear, .tint = TaskTint::Blue,
+              .helpEnglish = "Restarts Windows Audio. Interrupts playback.",
+              .helpArabic = L"بيعيد تشغيل خدمة الصوت وبيوقف التشغيل الحالي."},
+     .run = tasks::AudioFix},
+    {.info = {.label = "PRINT", .page = TaskPage::Tools, .icon = TaskIcon::Gear, .tint = TaskTint::Blue,
+              .helpEnglish = "Restarts the print spooler. Active jobs may pause.",
+              .helpArabic = L"بيعيد تشغيل خدمة الطباعة. المهام الحالية ممكن تتوقف."},
+     .run = tasks::PrintFix},
+    {.info = {.label = "SEARCH", .page = TaskPage::Tools, .icon = TaskIcon::Gear, .tint = TaskTint::Blue,
+              .helpEnglish = "Restarts the Windows Search service.",
+              .helpArabic = L"بيعيد تشغيل خدمة البحث."},
+     .run = tasks::SearchFix},
+    {.info = {.label = "BT FIX", .page = TaskPage::Tools, .icon = TaskIcon::Gear, .tint = TaskTint::Blue,
+              .helpEnglish = "Restarts Bluetooth support. Devices may disconnect.",
+              .helpArabic = L"بيعيد تشغيل خدمة البلوتوث. الأجهزة ممكن تفصل."},
+     .run = tasks::BluetoothFix},
+    {.info = {.label = "FONT FIX", .page = TaskPage::Tools, .icon = TaskIcon::Gear, .tint = TaskTint::Blue,
+              .helpEnglish = "Restarts the Windows Font Cache service.",
+              .helpArabic = L"بيعيد تشغيل خدمة الخطوط."},
+     .run = tasks::FontFix},
+    {.info = {.label = "STORE", .page = TaskPage::Tools, .icon = TaskIcon::Gear, .tint = TaskTint::Blue,
+              .helpEnglish = "Runs Microsoft Store cache reset as the signed-in user.",
+              .helpArabic = L"بيعيد ضبط كاش المتجر بصلاحيات المستخدم."},
+     .run = tasks::StoreFix},
+    {.info = {.label = "USB TEST", .page = TaskPage::Tools, .icon = TaskIcon::Gear, .tint = TaskTint::Blue,
+              .helpEnglish = "Checks USB device status without changing drivers.",
+              .helpArabic = L"بيفحص حالة أجهزة يو إس بي بدون تعديل التعريفات."},
+     .run = tasks::UsbCheck},
 };
 
 }
@@ -193,6 +222,8 @@ std::string_view PageName(TaskPage page) noexcept
         return "CLEAN";
     case TaskPage::Diagnose:
         return "CHECK";
+    case TaskPage::Tools:
+        return "TOOLS";
     case TaskPage::Network:
         return "NET+";
     }

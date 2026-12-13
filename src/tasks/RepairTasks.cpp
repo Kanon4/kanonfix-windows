@@ -32,7 +32,6 @@ namespace {
 constexpr wchar_t kCurrentVersionKey[] = LR"(SOFTWARE\Microsoft\Windows NT\CurrentVersion)";
 constexpr wchar_t kSessionManagerKey[] = LR"(SYSTEM\CurrentControlSet\Control\Session Manager)";
 constexpr std::wstring_view kUpdateServices[] = {L"wuauserv", L"bits", L"cryptsvc", L"msiserver"};
-constexpr std::wstring_view kUpdateServicesStartOrder[] = {L"cryptsvc", L"bits", L"wuauserv"};
 
 std::wstring ReadRegistryText(const wchar_t* subKey, const wchar_t* value, DWORD type)
 {
@@ -55,51 +54,6 @@ bool IsDiskCheckScheduled(const std::wstring& drive)
 {
     const std::wstring bootExecute = ReadRegistryText(kSessionManagerKey, L"BootExecute", RRF_RT_REG_MULTI_SZ);
     return text::ContainsInsensitive(bootExecute, LR"(\??\)" + drive);
-}
-
-std::vector<std::wstring> ReadBootExecute()
-{
-    std::vector<std::wstring> entries;
-    DWORD size = 0;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, kSessionManagerKey, L"BootExecute", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) !=
-        ERROR_SUCCESS) {
-        return entries;
-    }
-    std::wstring block(size / sizeof(wchar_t), L'\0');
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, kSessionManagerKey, L"BootExecute", RRF_RT_REG_MULTI_SZ, nullptr, block.data(), &size) !=
-        ERROR_SUCCESS) {
-        return entries;
-    }
-    for (size_t start = 0; start < block.size();) {
-        const size_t end = block.find(L'\0', start);
-        const size_t stop = end == std::wstring::npos ? block.size() : end;
-        if (stop > start) {
-            entries.emplace_back(block, start, stop - start);
-        }
-        start = stop + 1;
-    }
-    return entries;
-}
-
-// Answering chkdsk's "Y/N" prompt only works on English Windows; this is the same
-// entry chkdsk writes itself, so it schedules the check on any display language.
-bool ScheduleCheckAtBoot(const std::wstring& drive)
-{
-    std::vector<std::wstring> entries = ReadBootExecute();
-    const std::wstring check = LR"(autocheck autochk /r \??\)" + drive;
-    const auto standard = std::ranges::find_if(entries, [](const std::wstring& entry) {
-        return text::StartsWithInsensitive(entry, L"autocheck autochk *");
-    });
-    entries.insert(standard, check);
-
-    std::wstring block;
-    for (const std::wstring& entry : entries) {
-        block += entry;
-        block.push_back(L'\0');
-    }
-    block.push_back(L'\0');
-    return RegSetKeyValueW(HKEY_LOCAL_MACHINE, kSessionManagerKey, L"BootExecute", REG_MULTI_SZ, block.data(),
-                           static_cast<DWORD>(block.size() * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
 
 struct InstallImage {
@@ -171,9 +125,6 @@ bool MoveAside(const std::filesystem::path& folder)
     }
     std::filesystem::path target = folder;
     target += L".old";
-    if (paths::Exists(target)) {
-        RemoveTree(target);
-    }
     if (paths::Exists(target)) {
         target = folder;
         target += std::format(L".old-{}", GetTickCount64());
@@ -361,21 +312,17 @@ TaskOutcome ScheduleDiskRepair(TaskContext& context)
     if (result.cancelled) {
         return TaskOutcome::Cancelled();
     }
-    if (!IsDiskCheckScheduled(drive)) {
-        context.Log(L"chkdsk did not take the confirmation, scheduling the boot-time check directly");
-        if (!ScheduleCheckAtBoot(drive)) {
-            context.Log(L"Could not update the BootExecute registry value");
-        }
-    }
     return IsDiskCheckScheduled(drive) ? TaskOutcome::Ok("AT RESTART", true) : TaskOutcome::Failed("NOT SCHEDULED");
 }
 
 TaskOutcome ResetWindowsUpdate(TaskContext& context)
 {
     context.SetDetail("STOPPING SERVICES");
+    services::PauseGroup paused;
     for (const std::wstring_view service : kUpdateServices) {
-        if (!services::Stop(service)) {
+        if (!paused.Pause(service)) {
             context.Log(L"Could not stop " + std::wstring(service));
+            return TaskOutcome::Failed("SERVICE BUSY");
         }
     }
     context.SetProgress(35);
@@ -392,14 +339,7 @@ TaskOutcome ResetWindowsUpdate(TaskContext& context)
     context.SetProgress(70);
 
     context.SetDetail("STARTING SERVICES");
-    bool started = true;
-    for (const std::wstring_view service : kUpdateServicesStartOrder) {
-        if (!services::Start(service)) {
-            context.Log(L"Could not start " + std::wstring(service));
-            started = false;
-        }
-    }
-
+    const bool started = paused.Resume();
     if (distributionMoved && catalogMoved && started) {
         return TaskOutcome::Ok("RESET DONE");
     }

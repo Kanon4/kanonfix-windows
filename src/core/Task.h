@@ -8,8 +8,8 @@
 
 namespace kf {
 
-enum class TaskPage { Scan, Fix, Clean, Network, Diagnose };
-inline constexpr int kPageCount = 5;
+enum class TaskPage { Scan, Fix, Clean, Network, Diagnose, Tools };
+inline constexpr int kPageCount = 6;
 
 enum class TaskIcon { Shield, File, Grass, Trash, Heart, Globe, Scroll, Chip, Skull, Chest, Clock, Gear };
 enum class TaskTint { Blue, Paper, Grass, Red, Wood, Chip, Bone, Gray, Sky, Gold };

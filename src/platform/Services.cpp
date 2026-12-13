@@ -56,6 +56,27 @@ bool WaitForState(SC_HANDLE service, DWORD desired, std::chrono::milliseconds ti
 
 }
 
+bool PauseGroup::Pause(std::wstring_view name)
+{
+    const auto connection = Connect(name, SERVICE_QUERY_STATUS);
+    if (!connection.service) return false;
+    const DWORD state = CurrentState(connection.service.get());
+    if (state == SERVICE_STOPPED) return true;
+    if (state != SERVICE_RUNNING) return false;
+    active_.push_back(name);
+    return Stop(name);
+}
+
+bool PauseGroup::Resume()
+{
+    bool ok = true;
+    for (auto i = active_.rbegin(); i != active_.rend(); ++i) {
+        if (!Start(*i)) ok = false;
+    }
+    if (ok) active_.clear();
+    return ok;
+}
+
 bool Stop(std::wstring_view name, std::chrono::milliseconds timeout)
 {
     const ServiceConnection connection = Connect(name, SERVICE_STOP | SERVICE_QUERY_STATUS);
