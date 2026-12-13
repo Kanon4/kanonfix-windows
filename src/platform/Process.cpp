@@ -124,6 +124,7 @@ public:
                 Flush(emit);
             } else if (character != L'\0') {
                 current_.push_back(character);
+                if (current_.size() >= 32768) Flush(emit);
             }
         }
     }
@@ -146,7 +147,7 @@ UniqueHandle CreateKillOnCloseJob()
     UniqueHandle job(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    SetInformationJobObject(job.Get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    if (!job || !SetInformationJobObject(job.Get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return {};
     return job;
 }
 
@@ -186,8 +187,11 @@ ProcessResult RunProcess(std::wstring commandLine, const ProcessOptions& options
     const UniqueHandle process(info.hProcess);
     const UniqueHandle thread(info.hThread);
     const UniqueHandle job = CreateKillOnCloseJob();
-    AssignProcessToJobObject(job.Get(), process.Get());
-    ResumeThread(thread.Get());
+    if (!job || !AssignProcessToJobObject(job.Get(), process.Get()) || ResumeThread(thread.Get()) == DWORD(-1)) {
+        result.exitCode = GetLastError();
+        TerminateProcess(process.Get(), ERROR_CANCELLED);
+        return result;
+    }
     result.started = true;
 
     outputWrite.Reset();
@@ -203,6 +207,8 @@ ProcessResult RunProcess(std::wstring commandLine, const ProcessOptions& options
         LineSplitter lines;
         std::wstring decoded;
         const auto emit = [&](std::wstring_view line) {
+            constexpr size_t limit = 1024 * 1024;
+            if (result.output.size() >= limit) result.output.erase(0, limit / 2);
             result.output.append(line).push_back(L'\n');
             if (options.onLine) {
                 options.onLine(line);
@@ -224,7 +230,8 @@ ProcessResult RunProcess(std::wstring commandLine, const ProcessOptions& options
 
     const HANDLE waits[] = {process.Get(), options.cancelEvent};
     const DWORD waitCount = options.cancelEvent ? 2 : 1;
-    if (WaitForMultipleObjects(waitCount, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
+    const auto wait = WaitForMultipleObjects(waitCount, waits, FALSE, 4 * 60 * 60 * 1000);
+    if (wait == WAIT_OBJECT_0 + 1) {
         result.cancelled = true;
         TerminateJobObject(job.Get(), ERROR_CANCELLED);
         WaitForSingleObject(process.Get(), 10'000);
@@ -232,7 +239,8 @@ ProcessResult RunProcess(std::wstring commandLine, const ProcessOptions& options
 
     TerminateJobObject(job.Get(), 0);
     reader.join();
-    GetExitCodeProcess(process.Get(), &result.exitCode);
+    if (wait == WAIT_TIMEOUT || wait == WAIT_FAILED) result.exitCode = ERROR_TIMEOUT;
+    else if (!GetExitCodeProcess(process.Get(), &result.exitCode)) result.exitCode = ERROR_GEN_FAILURE;
     return result;
 }
 

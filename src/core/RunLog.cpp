@@ -109,7 +109,7 @@ void RunLog::Write(std::wstring_view line)
 
     const std::scoped_lock lock(mutex_);
     file_ << stamped;
-    file_.flush();
+    if (line.starts_with(L"Run ") || line.starts_with(L"[AUTO]")) file_.flush();
 }
 
 }

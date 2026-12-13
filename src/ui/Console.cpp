@@ -54,7 +54,7 @@ Console::Console(std::span<const TaskDefinition> catalog, TaskRunner& runner, Co
         checked_[index] = info.routine;
     }
     art::DrawShell(shell_);
-    snapshot_ = runner_.Snapshot();
+    runner_.Refresh(snapshot_, revision_);
 }
 
 void Console::Update(double now)
@@ -62,7 +62,7 @@ void Console::Update(double now)
     const double elapsed = lastUpdate_ > 0.0 ? now - lastUpdate_ : 0.0;
     lastUpdate_ = now;
 
-    snapshot_ = runner_.Snapshot();
+    runner_.Refresh(snapshot_, revision_);
     online_ = connectivity_.IsOnline();
     if (snapshot_.running) {
         showResults_ = true;
@@ -303,7 +303,7 @@ void Console::StartRun(double now)
     if (changes && MessageBoxW(GetActiveWindow(), (plan + L"\nChanges may be permanent. Continue?").c_str(),
                                L"KanonFix - Review changes", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
     if (runner_.Start(std::move(selection))) {
-        snapshot_ = runner_.Snapshot();
+        runner_.Refresh(snapshot_, revision_);
         showResults_ = true;
         flashUntil_ = 0.0;
     }
@@ -368,7 +368,7 @@ LcdContent Console::ScreenContent() const
     const std::size_t checked = CheckedCount();
     content.message = "PRESS START";
     if (IsRoutineSelection()) {
-        content.subMessage = "SCAN ONLY";
+        content.subMessage = runner_.AutoRepair() ? "AUTO REPAIR" : "SCAN ONLY";
     } else {
         content.subMessage = checked > 0 ? std::format("{} TASKS SET", checked) : "A: SELECT";
     }

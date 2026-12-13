@@ -30,6 +30,7 @@ public:
     void SetProgress(int percent) override
     {
         const std::scoped_lock lock(runner_.mutex_);
+        ++runner_.revision_;
         runner_.state_.percent = std::clamp(percent, 0, 100);
     }
 
@@ -38,6 +39,7 @@ public:
         std::string upper(detail);
         std::ranges::transform(upper, upper.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
         const std::scoped_lock lock(runner_.mutex_);
+        ++runner_.revision_;
         runner_.state_.detail = std::move(upper);
     }
 
@@ -81,6 +83,7 @@ bool TaskRunner::Start(std::vector<std::size_t> selection)
     if (selection.back() >= catalog_.size() || !cancelEvent_) return false;
     ResetEvent(cancelEvent_.Get());
 
+    ++revision_;
     state_ = RunSnapshot{};
     state_.running = true;
     state_.total = selection.size();
@@ -104,6 +107,14 @@ RunSnapshot TaskRunner::Snapshot() const
 {
     const std::scoped_lock lock(mutex_);
     return state_;
+}
+
+void TaskRunner::Refresh(RunSnapshot& target, std::uint64_t& revision) const
+{
+    const std::scoped_lock lock(mutex_);
+    if (revision == revision_) return;
+    target = state_;
+    revision = revision_;
 }
 
 std::filesystem::path TaskRunner::LastLogPath() const
@@ -172,6 +183,7 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
 
     log.Write(L"Run finished");
     const std::scoped_lock lock(mutex_);
+    ++revision_;
     state_.running = false;
     state_.finished = true;
     state_.current.reset();
@@ -199,6 +211,7 @@ std::vector<std::size_t> TaskRunner::QueueRepairs(const TaskDefinition& task, st
         }
         state_.statuses[*repair] = TaskStatus::Pending;
         state_.addedByRepair[*repair] = true;
+        ++revision_;
         ++state_.total;
         ++state_.repairsAdded;
         queued.push_back(*repair);
@@ -234,6 +247,7 @@ TaskOutcome TaskRunner::RunTask(const TaskDefinition& task, Context& context)
 void TaskRunner::BeginTask(std::size_t step, std::size_t index)
 {
     const std::scoped_lock lock(mutex_);
+    ++revision_;
     state_.position = step + 1;
     state_.current = index;
     state_.percent = 0;
@@ -244,6 +258,7 @@ void TaskRunner::BeginTask(std::size_t step, std::size_t index)
 void TaskRunner::FinishTask(std::size_t index, const TaskOutcome& outcome)
 {
     const std::scoped_lock lock(mutex_);
+    ++revision_;
     state_.statuses[index] = outcome.status;
     state_.summaries[index] = outcome.summary;
     state_.restartRequired = state_.restartRequired || outcome.restartRequired;

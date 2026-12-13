@@ -51,6 +51,7 @@ public:
     [[nodiscard]] bool AutoRepair() const noexcept { return autoRepair_; }
 
     [[nodiscard]] RunSnapshot Snapshot() const;
+    void Refresh(RunSnapshot& target, std::uint64_t& revision) const;
     [[nodiscard]] std::filesystem::path LastLogPath() const;
 
 private:
@@ -71,6 +72,7 @@ private:
 
     mutable std::mutex mutex_;
     RunSnapshot state_;
+    std::uint64_t revision_ = 1;
     std::filesystem::path logPath_;
 
     std::jthread worker_;

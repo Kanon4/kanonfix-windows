@@ -1,6 +1,7 @@
 #include "platform/Paths.h"
 
 #include <Windows.h>
+#include <stdexcept>
 #include <KnownFolders.h>
 #include <ShlObj.h>
 
@@ -16,6 +17,7 @@ std::filesystem::path KnownFolder(const KNOWNFOLDERID& id)
         result = raw;
     }
     CoTaskMemFree(raw);
+    if (!result.is_absolute()) throw std::runtime_error("Known folder unavailable");
     return result;
 }
 
@@ -25,6 +27,7 @@ std::filesystem::path SystemDirectory()
 {
     wchar_t buffer[MAX_PATH]{};
     const UINT length = GetSystemDirectoryW(buffer, MAX_PATH);
+    if (!length || length >= MAX_PATH) throw std::runtime_error("System path unavailable");
     return std::filesystem::path(std::wstring(buffer, length));
 }
 
@@ -32,6 +35,7 @@ std::filesystem::path WindowsDirectory()
 {
     wchar_t buffer[MAX_PATH]{};
     const UINT length = GetSystemWindowsDirectoryW(buffer, MAX_PATH);
+    if (!length || length >= MAX_PATH) throw std::runtime_error("System path unavailable");
     return std::filesystem::path(std::wstring(buffer, length));
 }
 
@@ -39,9 +43,11 @@ std::filesystem::path TempDirectory()
 {
     wchar_t buffer[MAX_PATH + 1]{};
     DWORD length = GetTempPathW(MAX_PATH + 1, buffer);
+    if (!length || length > MAX_PATH) throw std::runtime_error("Invalid temp path");
     while (length > 3 && buffer[length - 1] == L'\\') {
         --length;
     }
+    if (!length || length >= MAX_PATH) throw std::runtime_error("System path unavailable");
     return std::filesystem::path(std::wstring(buffer, length));
 }
 

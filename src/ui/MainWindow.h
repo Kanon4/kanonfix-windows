@@ -51,6 +51,9 @@ private:
     HWND window_ = nullptr;
 
     Canvas art_;
+    Canvas previous_;
+    bool refreshAll_ = true;
+    UINT frameInterval_ = 0;
     int scale_ = 2;
     HDC memoryDc_ = nullptr;
     HBITMAP bitmap_ = nullptr;

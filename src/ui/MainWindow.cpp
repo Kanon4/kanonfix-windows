@@ -54,7 +54,8 @@ int ScaleForDpi(UINT dpi)
 }
 
 MainWindow::MainWindow(HINSTANCE instance, Console& console, TaskRunner& runner)
-    : instance_(instance), console_(console), runner_(runner), art_(layout::kCanvasWidth, layout::kCanvasHeight)
+    : instance_(instance), console_(console), runner_(runner), art_(layout::kCanvasWidth, layout::kCanvasHeight),
+      previous_(art_.Width(), art_.Height())
 {
     WNDCLASSEXW windowClass{};
     windowClass.cbSize = sizeof(windowClass);
@@ -87,7 +88,7 @@ MainWindow::MainWindow(HINSTANCE instance, Console& console, TaskRunner& runner)
     SetPixelIcon();
     Frame();
     ShowWindow(window_, SW_SHOW);
-    SetTimer(window_, kFrameTimer, kFrameMilliseconds, nullptr);
+
 }
 
 MainWindow::~MainWindow()
@@ -221,6 +222,7 @@ Point MainWindow::CursorPoint() const noexcept
 
 void MainWindow::ApplyScale(UINT dpi)
 {
+    refreshAll_ = true;
     scale_ = ScaleForDpi(dpi);
 
     if (bitmap_) {
@@ -238,13 +240,23 @@ void MainWindow::ApplyScale(UINT dpi)
 void MainWindow::Frame()
 {
     const double now = Now();
-    console_.Update(now);
-    if (IsIconic(window_) || !bits_) {
+    const bool hidden = IsIconic(window_);
+    const UINT interval = hidden ? 250 : (console_.IsBusy() ? kFrameMilliseconds : 42);
+    if (interval != frameInterval_) {
+        SetTimer(window_, kFrameTimer, interval, nullptr);
+        frameInterval_ = interval;
+    }
+    if (hidden || !bits_) {
         return;
     }
+    console_.Update(now);
     console_.Hover(CursorPoint(), now);
     console_.Render(art_, now);
+    const bool overlay = console_.ArabicText(now).has_value();
+    refreshAll_ |= overlay;
     Upscale();
+    previous_.CopyFrom(art_);
+    refreshAll_ = overlay;
     DrawArabic(now);
     Present();
 }
@@ -256,6 +268,10 @@ void MainWindow::Upscale()
     for (int y = 0; y < art_.Height(); ++y) {
         for (int x = 0; x < art_.Width(); ++x) {
             const Rgba color = art_.Pixel(x, y);
+            if (!refreshAll_) {
+                const auto old = previous_.Pixel(x, y);
+                if (old.r == color.r && old.g == color.g && old.b == color.b && old.a == color.a) continue;
+            }
             const bool grid = lcd.Contains({x, y});
             const std::uint32_t plain = Premultiplied(color);
             const std::uint32_t shaded = grid ? Premultiplied(color, kLcdGridShade) : plain;

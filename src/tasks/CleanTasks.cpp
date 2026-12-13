@@ -51,7 +51,10 @@ TaskOutcome CleanUserTemp(TaskContext& context)
         context.Log(L"Could not take the signed-in user's rights, so their temp folder was left alone");
         return TaskOutcome::Skipped("NO USER");
     }
-    return ReportCleaning(context, DeleteContents(paths::TempDirectory(), OlderThan(kOneDay)));
+    const auto local = paths::LocalAppData();
+    const auto temp = (local / L"Temp").lexically_normal();
+    if (!local.is_absolute() || local == local.root_path()) return TaskOutcome::Skipped("NO USER TEMP");
+    return ReportCleaning(context, DeleteContents(temp, OlderThan(kOneDay)));
 }
 
 TaskOutcome CleanWindowsTemp(TaskContext& context)

@@ -68,6 +68,7 @@ private:
     std::size_t cursor_ = 0;
 
     RunSnapshot snapshot_;
+    std::uint64_t revision_ = 0;
     bool online_ = false;
     bool showResults_ = false;
 

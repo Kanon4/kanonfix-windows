@@ -59,6 +59,7 @@ std::string ReadFrom(const std::filesystem::path& path, std::uint64_t offset)
     std::string buffer(64 * 1024, '\0');
     DWORD read = 0;
     while (ReadFile(file.Get(), buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) && read > 0) {
+        if (content.size() + read > 8 * 1024 * 1024) return {};
         content.append(buffer.data(), read);
     }
     return content;
@@ -129,9 +130,9 @@ SfcRun RunSystemFileChecker(TaskContext& context, std::wstring_view argument)
     }
 
     const std::uint64_t logEnd = FileLength(log);
-    run.verdict = ClassifyComponentLog(ReadFrom(log, logEnd >= logStart ? logStart : 0));
+    run.verdict = ClassifySfcOutput(run.process.output);
     if (run.verdict == SfcVerdict::Unknown) {
-        run.verdict = ClassifySfcOutput(run.process.output);
+        run.verdict = ClassifyComponentLog(ReadFrom(log, logEnd >= logStart ? logStart : 0));
     }
     return run;
 }
