@@ -27,6 +27,9 @@ struct RunSnapshot {
     std::optional<std::size_t> current;
     int percent = 0;
     std::string detail;
+    std::string advice;
+    std::vector<std::uint64_t> durationMs;
+    std::uint64_t elapsedMs = 0;
     std::vector<TaskStatus> statuses;
     std::vector<std::string> summaries;
     std::vector<bool> addedByRepair;

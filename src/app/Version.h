@@ -5,7 +5,7 @@
 // This header is shared with the resource compiler, so it must stay preprocessor-only.
 
 #define KANONFIX_VERSION_MAJOR 1
-#define KANONFIX_VERSION_MINOR 5
+#define KANONFIX_VERSION_MINOR 6
 #define KANONFIX_VERSION_PATCH 0
 #define KANONFIX_VERSION_BUILD 0
 

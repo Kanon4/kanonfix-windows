@@ -104,8 +104,9 @@ bool IsJobComplete(Job* job)
 template <typename Job, typename Tick>
 bool WaitForJob(TaskContext& context, Job* job, Tick&& tick)
 {
+    const auto started = GetTickCount64();
     while (!IsJobComplete(job)) {
-        if (context.IsCancelled()) {
+        if (context.IsCancelled() || GetTickCount64() - started > 3600000) {
             job->RequestAbort();
             const ULONGLONG deadline = GetTickCount64() + kAbortTimeoutMilliseconds;
             while (!IsJobComplete(job) && GetTickCount64() < deadline) {
@@ -322,19 +323,42 @@ TaskOutcome UpdateDrivers(TaskContext& context)
     if (count == 0) {
         return TaskOutcome::Ok("NO UPDATES");
     }
+    ComPtr<IUpdateCollection> approved;
+    if (FAILED(CoCreateInstance(__uuidof(UpdateCollection), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&approved))))
+        return TaskOutcome::Failed("WU ERROR");
     for (LONG index = 0; index < count; ++index) {
+        if (context.IsCancelled()) return TaskOutcome::Cancelled();
         ComPtr<IUpdate> update;
-        if (FAILED(updates->get_Item(index, &update))) {
-            continue;
-        }
         Bstr title;
-        update->get_Title(title.Put());
-        context.Log(L"Found " + std::wstring(title.View()));
-        VARIANT_BOOL accepted = VARIANT_TRUE;
-        if (SUCCEEDED(update->get_EulaAccepted(&accepted)) && accepted == VARIANT_FALSE) {
-            update->AcceptEula();
-        }
+        if (FAILED(updates->get_Item(index, &update)) || FAILED(update->get_Title(title.Put())))
+            return TaskOutcome::Failed("DRIVER INFO");
+        std::wstring details(title.View());
+        ComPtr<IWindowsDriverUpdate> driver;
+        Bstr hardware;
+        if (SUCCEEDED(update.As(&driver)) && SUCCEEDED(driver->get_DriverHardwareID(hardware.Put())))
+            details += L"\n" + std::wstring(hardware.View());
+        context.Log(L"Offered: " + details);
+        VARIANT_BOOL accepted = VARIANT_FALSE;
+        if (FAILED(update->get_EulaAccepted(&accepted))) return TaskOutcome::Failed("LICENSE ERROR");
+        if (!accepted) {
+            Bstr license;
+            if (FAILED(update->get_EulaText(license.Put())) || license.View().size() > 1200) {
+                context.Log(L"Review license in Windows Update");
+                continue;
+            }
+            details += L"\n\n" + std::wstring(license.View()) + L"\nAccept this license and install?";
+        } else details += L"\n\nInstall this update?";
+        const auto answer = MessageBoxW(nullptr, details.c_str(), L"KanonFix - Driver review",
+                                        MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND);
+        if (answer == IDNO) continue;
+        if (answer != IDYES || context.IsCancelled()) return TaskOutcome::Cancelled();
+        LONG added = 0;
+        if ((!accepted && FAILED(update->AcceptEula())) || FAILED(approved->Add(update.Get(), &added)))
+            return TaskOutcome::Failed("APPROVAL ERROR");
     }
+    updates = approved;
+    if (FAILED(updates->get_Count(&count))) return TaskOutcome::Failed("WU ERROR");
+    if (!count) return TaskOutcome::Skipped("NONE APPROVED");
 
     context.SetDetail("DOWNLOADING");
     context.SetProgress(kSearchShare);
