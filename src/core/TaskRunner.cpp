@@ -47,6 +47,20 @@ public:
         runner_.state_.detail = std::move(upper);
     }
 
+    void Finding(std::wstring_view message) override
+    {
+        Log(message);
+        auto line = text::Narrow(message.substr(0, 80));
+        for (char& c : line) {
+            const auto value = static_cast<unsigned char>(c);
+            c = value < 32 || value > 126 ? ' ' : static_cast<char>(std::toupper(value));
+        }
+        const std::scoped_lock lock(runner_.mutex_);
+        if (runner_.state_.findings.size() >= 256) return;
+        runner_.state_.findings.push_back(std::move(line));
+        ++runner_.revision_;
+    }
+
     void Log(std::wstring_view message) override { log_.Write(std::format(L"[{}] {}", label_, message)); }
 
     [[nodiscard]] bool IsCancelled() const override { return runner_.IsCancelRequested(); }
@@ -212,7 +226,7 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
             outcome = TaskOutcome::Skipped("BACK UP FIRST");
         } else if (automatic && (driveWarning || diskEvents || componentBlocked || rebootPending)) {
             outcome = TaskOutcome::Skipped("REVIEW FIRST");
-        } else if ((automatic || requirePoint) && label != kSafetyTask && task.info.page != TaskPage::Scan && !protectedRun) {
+        } else if ((automatic || requirePoint) && label != kSafetyTask && task.info.page != TaskPage::Scan && task.info.page != TaskPage::Diagnose && !protectedRun) {
             outcome = TaskOutcome::Skipped("NO RESTORE");
         } else if (label == "SFC FIX" && componentFailed) {
             outcome = TaskOutcome::Skipped("DISM FAILED");

@@ -3,6 +3,14 @@
 #include "core/Task.h"
 
 namespace kf::tasks {
+TaskOutcome Performance(TaskContext& context);
+TaskOutcome Startup(TaskContext& context);
+TaskOutcome Volumes(TaskContext& context);
+TaskOutcome SpacePreview(TaskContext& context);
+TaskOutcome LinkCheck(TaskContext& context);
+TaskOutcome Gateway(TaskContext& context);
+TaskOutcome UpdatesCheck(TaskContext& context);
+
 
 TaskOutcome ScanComponentStore(TaskContext& context);
 TaskOutcome VerifySystemFiles(TaskContext& context);

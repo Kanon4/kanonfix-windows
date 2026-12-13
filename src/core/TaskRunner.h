@@ -28,6 +28,7 @@ struct RunSnapshot {
     int percent = 0;
     std::string detail;
     std::string advice;
+    std::vector<std::string> findings;
     std::vector<std::uint64_t> durationMs;
     std::uint64_t elapsedMs = 0;
     std::vector<TaskStatus> statuses;

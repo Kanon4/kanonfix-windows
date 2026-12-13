@@ -294,7 +294,7 @@ void Console::StartRun(double now)
     bool changes = runner_.AutoRepair();
     for (const auto index : selection) {
         const auto& info = catalog_[index].info;
-        if (info.page == TaskPage::Scan) continue;
+        if (info.page == TaskPage::Scan || info.page == TaskPage::Diagnose) continue;
         changes = true;
         plan += std::wstring(info.label.begin(), info.label.end()) + L"  ";
         plan += std::wstring(info.helpEnglish.begin(), info.helpEnglish.end()) + L"\n";

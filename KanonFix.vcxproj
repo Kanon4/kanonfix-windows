@@ -61,7 +61,7 @@
       <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
       <CETCompat>true</CETCompat>
       <AdditionalOptions>/DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalDependencies>wevtapi.lib;wbemuuid.lib;setupapi.lib;cfgmgr32.lib;srclient.lib;winhttp.lib;ntdll.lib;ole32.lib;oleaut32.lib;shell32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>iphlpapi.lib;wlanapi.lib;wevtapi.lib;wbemuuid.lib;setupapi.lib;cfgmgr32.lib;srclient.lib;winhttp.lib;ntdll.lib;ole32.lib;oleaut32.lib;shell32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -89,7 +89,7 @@
       <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
       <CETCompat>true</CETCompat>
       <AdditionalOptions>/DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalDependencies>wevtapi.lib;wbemuuid.lib;setupapi.lib;cfgmgr32.lib;srclient.lib;winhttp.lib;ntdll.lib;ole32.lib;oleaut32.lib;shell32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>iphlpapi.lib;wlanapi.lib;wevtapi.lib;wbemuuid.lib;setupapi.lib;cfgmgr32.lib;srclient.lib;winhttp.lib;ntdll.lib;ole32.lib;oleaut32.lib;shell32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
     </Link>
@@ -110,6 +110,7 @@
     <ClCompile Include="src\platform\Text.cpp" />
     <ClCompile Include="src\platform\UserSession.cpp" />
     <ClCompile Include="src\platform\Wmi.cpp" />
+    <ClCompile Include="src\tasks\Diagnostics.cpp" />
     <ClCompile Include="src\tasks\CleanTasks.cpp" />
     <ClCompile Include="src\tasks\NetworkTasks.cpp" />
     <ClCompile Include="src\tasks\RepairTasks.cpp" />

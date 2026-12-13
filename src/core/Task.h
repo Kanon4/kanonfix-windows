@@ -8,8 +8,8 @@
 
 namespace kf {
 
-enum class TaskPage { Scan, Fix, Clean, Network };
-inline constexpr int kPageCount = 4;
+enum class TaskPage { Scan, Fix, Clean, Network, Diagnose };
+inline constexpr int kPageCount = 5;
 
 enum class TaskIcon { Shield, File, Grass, Trash, Heart, Globe, Scroll, Chip, Skull, Chest, Clock, Gear };
 enum class TaskTint { Blue, Paper, Grass, Red, Wood, Chip, Bone, Gray, Sky, Gold };
@@ -36,6 +36,7 @@ public:
 
     virtual void SetProgress(int percent) = 0;
     virtual void SetDetail(std::string_view detail) = 0;
+    virtual void Finding(std::wstring_view message) { Log(message); }
     virtual void Log(std::wstring_view message) = 0;
     [[nodiscard]] virtual bool IsCancelled() const = 0;
     [[nodiscard]] virtual HANDLE CancelEvent() const = 0;

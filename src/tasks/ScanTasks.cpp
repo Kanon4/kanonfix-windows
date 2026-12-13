@@ -64,6 +64,7 @@ std::wstring Shown(const std::optional<std::int64_t>& value)
 }
 
 struct DriveCounters {
+    std::optional<std::int64_t> hours;
     std::optional<std::int64_t> wear;
     std::optional<std::int64_t> temperature;
     std::optional<std::int64_t> readErrors;
@@ -81,6 +82,7 @@ DriveCounters ReadCounters(const WmiConnection& storage, IWbemClassObject* disk)
     if (!counter) {
         return counters;
     }
+    counters.hours = WmiInteger(counter.Get(), L"PowerOnHours");
     counters.wear = WmiInteger(counter.Get(), L"Wear");
     counters.temperature = WmiInteger(counter.Get(), L"Temperature");
     counters.readErrors = WmiInteger(counter.Get(), L"ReadErrorsTotal");
@@ -335,6 +337,8 @@ TaskOutcome ReadDriveHealth(TaskContext& context)
                                 HealthName(health), Shown(counters.wear), Shown(counters.temperature),
                                 Shown(counters.readErrors), Shown(counters.writeErrors)));
 
+        context.Finding(std::format(L"DISK {} {} / {} C / WEAR {}%", index + 1, HealthName(health), Shown(counters.temperature), Shown(counters.wear)));
+        if (counters.hours) context.Finding(std::format(L"POWER ON {} HOURS", *counters.hours));
         if (health == kHealthUnhealthy) {
             ++failing;
         } else if (health != kHealthy || counters.wear.value_or(0) >= kWornOutPercent) {
@@ -441,11 +445,11 @@ TaskOutcome ReviewCrashes(TaskContext& context)
     for (const EventEntry& loss : powerLosses) {
         context.Log(std::format(L"{} unexpected shutdown", loss.time));
     }
-    context.Log(std::format(L"{} recent minidump file(s)", CountRecentMinidumps()));
+    context.Finding(std::format(L"{} recent minidump file(s)", CountRecentMinidumps()));
 
     if (!causes.empty()) {
         const auto top = std::ranges::max_element(causes, {}, &std::pair<const unsigned long, std::size_t>::second);
-        context.Log(std::format(L"Most frequent cause: {} (0x{:X})", BugCheckName(top->first), top->first));
+        context.Finding(std::format(L"Most frequent code: {} (0x{:X})", BugCheckName(top->first), top->first));
     }
     if (!crashes.empty()) {
         return TaskOutcome::Warning(std::format("{} BSOD 90D", crashes.size()));

@@ -43,6 +43,35 @@ constexpr TaskDefinition kTasks[] = {
               .helpArabic = L"بيقرا سجلات الشاشات الزرقا في آخر 90 يوم ويقول سببها."},
      .run = tasks::ReviewCrashes},
 
+
+    {.info = {.label = "PERF", .page = TaskPage::Diagnose, .icon = TaskIcon::Chip, .tint = TaskTint::Chip,
+              .helpEnglish = "Top CPU, RAM and I/O users. Open the drawer for details.",
+              .helpArabic = L"أكتر البرامج استخداما للمعالج والذاكرة والقراءة والكتابة."},
+     .run = tasks::Performance},
+    {.info = {.label = "STARTUP", .page = TaskPage::Diagnose, .icon = TaskIcon::Scroll, .tint = TaskTint::Paper,
+              .helpEnglish = "Lists startup items. Boot details in log if available.",
+              .helpArabic = L"برامج بدء التشغيل وبيانات الإقلاع لو متاحة."},
+     .run = tasks::Startup},
+    {.info = {.label = "VOLUMES", .page = TaskPage::Diagnose, .icon = TaskIcon::Grass, .tint = TaskTint::Grass,
+              .helpEnglish = "Free space and TRIM for each fixed volume.",
+              .helpArabic = L"المساحة الفاضية ودعم تريم لكل قسم."},
+     .run = tasks::Volumes},
+    {.info = {.label = "TEMP SIZE", .page = TaskPage::Diagnose, .icon = TaskIcon::Trash, .tint = TaskTint::Gray,
+              .helpEnglish = "Measures temp folders including locked and new files.",
+              .helpArabic = L"بيحسب حجم الملفات المؤقتة بما فيها المقفولة والحديثة."},
+     .run = tasks::SpacePreview},
+    {.info = {.label = "NET TEST", .page = TaskPage::Diagnose, .icon = TaskIcon::Globe, .tint = TaskTint::Sky,
+              .helpEnglish = "Checks adapters, DNS settings, proxy, Wi-Fi and connectivity.",
+              .helpArabic = L"بيفحص إعدادات الشبكة والإشارة والاتصال."},
+     .run = tasks::LinkCheck},
+    {.info = {.label = "PING", .page = TaskPage::Diagnose, .icon = TaskIcon::Globe, .tint = TaskTint::Blue,
+              .helpEnglish = "Six IPv4 gateway pings. A router may block echo requests.",
+              .helpArabic = L"بيقيس الاستجابة للراوتر. بعض الأجهزة بتمنع الرد."},
+     .run = tasks::Gateway},
+    {.info = {.label = "WU CHECK", .page = TaskPage::Diagnose, .icon = TaskIcon::Shield, .tint = TaskTint::Blue,
+              .helpEnglish = "Finds Windows Update failures in the past 30 days.",
+              .helpArabic = L"أخطاء تحديثات ويندوز خلال آخر شهر."},
+     .run = tasks::UpdatesCheck},
     {.info = {.label = "RESTORE", .page = TaskPage::Fix, .icon = TaskIcon::Chest, .tint = TaskTint::Wood,
               .helpEnglish = "Creates a restore point before any repair. Needs System Protection on the Windows drive.",
               .helpArabic = L"بيعمل نقطة استعادة قبل أي إصلاح. محتاج System Protection يكون شغال على درايف الويندوز."},
@@ -162,6 +191,8 @@ std::string_view PageName(TaskPage page) noexcept
         return "FIX";
     case TaskPage::Clean:
         return "CLEAN";
+    case TaskPage::Diagnose:
+        return "CHECK";
     case TaskPage::Network:
         return "NET+";
     }

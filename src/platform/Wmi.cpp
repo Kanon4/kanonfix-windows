@@ -1,6 +1,7 @@
 #include "platform/Wmi.h"
 
 #include "platform/Com.h"
+#include <stdexcept>
 
 namespace kf {
 
@@ -49,7 +50,7 @@ std::vector<WmiObjectPtr> WmiConnection::Query(const wchar_t* wql) const
 {
     std::vector<WmiObjectPtr> objects;
     if (!services_) {
-        return objects;
+        throw std::runtime_error("WMI unavailable");
     }
 
     const Bstr language(L"WQL");
@@ -57,13 +58,15 @@ std::vector<WmiObjectPtr> WmiConnection::Query(const wchar_t* wql) const
     Microsoft::WRL::ComPtr<IEnumWbemClassObject> enumerator;
     if (FAILED(services_->ExecQuery(language.Get(), query.Get(), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
                                     nullptr, &enumerator))) {
-        return objects;
+        throw std::runtime_error("WMI unavailable");
     }
 
     while (true) {
         WmiObjectPtr object;
         ULONG returned = 0;
-        if (FAILED(enumerator->Next(WBEM_INFINITE, 1, &object, &returned)) || returned == 0) {
+        const auto hr = enumerator->Next(10000, 1, &object, &returned);
+        if (FAILED(hr) || hr == WBEM_S_TIMEDOUT) throw std::runtime_error("WMI incomplete");
+        if (returned == 0) {
             break;
         }
         objects.push_back(std::move(object));
