@@ -66,6 +66,11 @@ std::filesystem::path ProgramFiles()
     return KnownFolder(FOLDERID_ProgramFiles);
 }
 
+std::filesystem::path Downloads()
+{
+    return KnownFolder(FOLDERID_Downloads);
+}
+
 std::filesystem::path Desktop()
 {
     return KnownFolder(FOLDERID_Desktop);

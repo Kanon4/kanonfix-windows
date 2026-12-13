@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hero.png" alt="KanonFix main screen" width="672">
+  <img src="docs/images/console.png" alt="KanonFix main screen" width="672">
 </p>
 
 <h1 align="center">KanonFix</h1>
@@ -15,15 +15,19 @@
 
 ## Overview
 
-KanonFix runs the standard Windows repair tools in the right order and reads their results for you. DISM, SFC, CHKDSK, Windows Update, Defender and winget all sit behind one list of checkboxes. Every run is logged, and every task explains itself in English and Arabic.
+KanonFix 2.0 is a portable Windows maintenance console. It has 49 tasks, seven pages and English and Arabic help for every row. The compact case stays the same size until you click the lower arrow or press **Tab**.
 
-It opens with a routine repair already selected: every scan plus a light cleanup and network refresh. Press START and that is all most people need. When a scan finds a problem, the matching repair joins the same run on its own, after a restore point is created.
+The seven SCAN checks are selected at launch. Auto-repair is off. Windows may correct an error online during its native disk scan. Cleanup, restarts, driver updates and scheduled volume repair are never added to the default scan. Select only the tasks you need.
+
+<p align="center"><img src="docs/images/drawer.png" alt="KanonFix system readings on the sliding display" width="672"></p>
+
+The VITALS panel samples CPU, memory load and used space on the Windows volume. PLAN previews selections. RESULT shows the status of each requested operation. DETAIL shows supporting readings. Scroll with the wheel or the chevrons. Esc closes help first and then the drawer.
 
 ## Download
 
 Get `KanonFix.exe` from the [latest release](../../releases/latest). It is a single portable file with no installer, and it asks for administrator rights when it starts.
 
-The release is not code-signed yet, so SmartScreen may warn you. Choose More info, then Run anyway. Each release lists the file's SHA-256 hash, which you can check with:
+Local development builds are unsigned. A published release can differ from this branch. Verify the publisher and compare the SHA-256 digest with an independently trusted value before approving elevation.
 
 ```powershell
 Get-FileHash .\KanonFix.exe -Algorithm SHA256
@@ -34,21 +38,29 @@ Get-FileHash .\KanonFix.exe -Algorithm SHA256
 | Page | Tasks |
 |---|---|
 | SCAN | DISM component store check, SFC verify, online disk scan, SMART drive health, disk errors in the event log, driver problems, blue screen history |
+| CHECK | Top CPU, memory and I/O users, startup programs, volumes and TRIM, temp size, connection settings, IPv4 gateway echo, update errors |
+| INSPECT | Downloads, minidumps, power plan, Defender health, restart indicators, hotfix history and shell response |
+| TOOLS | Windows Audio, print spooler, Search, Bluetooth and font service recovery, Store cache reset, USB status |
 | FIX | Restore point, DISM repair (Windows Update or a mounted ISO), SFC repair, disk repair at restart, Windows Update reset, icon cache rebuild, memory test |
 | CLEAN | User temp, Windows temp, Windows Update cache, WinSxS cleanup, recycle bin, crash reports, Delivery Optimization cache |
 | NET+ | Network stack reset, DNS flush, clock sync, Defender update and quick scan, driver updates, app updates with winget |
 
-Tasks that need the internet are locked while the computer is offline. Tasks that finish after a restart carry a restart badge.
+Online-only tasks lock while offline. DISM can use trusted mounted installation media with confirmation. Restart badges mark changes that may require a reboot. **DISK FIX** targets the Windows volume only. Driver updates require individual approval. **APP UPD** can update multiple applications and accept license agreements. Review the confirmation before continuing.
+
+The optional automatic plan can add a restore point, DISM and SFC. Failed restore requests block dependent changes. A critical SMART result pauses heavy work. A warning or missing storage telemetry blocks automatic repairs. Manual selections need separate attention. Choose RESTORE explicitly to gate a manual repair on a restore point. Back up personal data separately. Windows System Restore cannot undo every change.
+
+FILES scans regular files directly inside Downloads. It groups equal sizes and compares SHA-256 digests, with a 4,096-entry and 1 GiB read limit. It never deletes matches. TMP SIZE counts recent and locked files and is not a guarantee of recoverable space. DUMPS reads supported MDMP exception records. BSOD summarizes kernel event codes. Neither identifies a guilty driver with certainty.
 
 <p align="center">
-  <img src="docs/images/help.png" alt="Task help in English and Arabic" width="49%">
-  <img src="docs/images/fix-page.png" alt="FIX page" width="49%">
+  <img src="docs/images/results.png" alt="Scan results in Windows Sandbox" width="49%">
+  <img src="docs/images/details.png" alt="Resource readings in Windows Sandbox" width="49%">
 </p>
 
 ## Controls
 
 | Action | Mouse | Keyboard |
 |---|---|---|
+| Slide the display | Lower arrow | Tab |
 | Move through the list | D-pad | Arrow keys |
 | Tick a task | Click the row, or A | Z or Space |
 | Help for a task | `?`, or B | X or F1 |
@@ -56,17 +68,19 @@ Tasks that need the internet are locked while the computer is offline. Tasks tha
 | Run the ticked tasks | START | Enter |
 | Close a popup | Its X, or any button | Esc |
 
-Hover over anything for a short description. Right-click the device for the log, the routine selection, auto-repair and always-on-top. The small dot under R closes the program.
+Right-click for scan-only selection, previous checks, reports, System Restore, stop or exit. Reloading previous checks restores checkboxes for review. No repair plan is executed on startup. The small dot under R closes the program.
 
-## Logs
+## Logs and privacy
 
-Each run writes a log to `C:\ProgramData\KanonFix\Logs`. Open the latest one from the right-click menu. When SFC finds files it cannot repair, it also leaves `sfcdetails.txt` on your desktop.
+A timestamped log and local HTML, JSON and text summaries are created in `C:\ProgramData\KanonFix\Logs`. Reports include task timings, original observations and restart advice. A warning from an initial check stays in the report even if a later fix succeeds. Some task times overlap. Details in the pixel display are abbreviated. Use the text files for Unicode and long names.
 
-## Security
+A report can contain device details, process names, file names and network settings. Inspect it before sharing. The previous check selection is stored in `HKCU\Software\KanonFix`. The connection monitor contacts Microsoft's connectivity test. PING sends six echo requests to a local IPv4 gateway. Windows Update, Defender, time service, DISM and winget can use their own network endpoints.
 
-KanonFix runs elevated, so it is built to stay safe in places other programs can write to. Libraries load from System32 only. winget runs only from its installed package. Your own folders are cleaned with your own rights, and no cleaner follows a junction or link. The only network request it makes on its own is the standard Windows connectivity check to `www.msftconnecttest.com`.
+## Security and testing
 
-Found a vulnerability? Please report it privately through [GitHub security advisories](../../security/advisories/new) rather than a public issue.
+The program requests administrator rights. New report files restrict access to the running account, Administrators and SYSTEM. Cleaners use handle-relative traversal on fixed local volumes. User-only tasks can skip if the signed-in account is unavailable. The application uses a system DLL search policy and starts tools from known paths. These measures do not guarantee safety on every system.
+
+See [test coverage and limitations](docs/TESTING.md). Report security concerns privately via [GitHub security advisories](../../security/advisories/new).
 
 ## Building
 

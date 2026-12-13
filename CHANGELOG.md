@@ -4,6 +4,18 @@ All notable changes to KanonFix are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in `src/app/Version.h`; it is stamped into the executable's file properties and shown in the right-click menu and at the top of every run log.
 
+## [2.0.0] - 2026-12-13
+
+Local development milestones for the 2.0 branch follow. They are not separate published releases.
+
+- **1.4.2** — Default to scan only. Require successful restore before dependent automatic changes. Preserve recent crash files and stop scheduling disk or driver repairs from event history.
+- **1.5.0** — Cache scaled pixels, reduce idle frame rate, refresh task snapshots on change, buffer logs and bound child output.
+- **1.6.0** — Prioritize drive health, overlap independent checks, review driver updates individually and verify supported repairs.
+- **1.7.0** — Add performance, storage, startup, network and update checks.
+- **1.8.0** — Add service and Store tools and USB inspection. Retain Windows Update backups. Remove direct boot registry fallback.
+- **1.9.0** — Add text, HTML and JSON summaries and regression tests.
+- **2.0.0** — Add sliding display, check selection recall, recovery shortcut, advanced inspection, restricted report permissions, safer folder traversal and Sandbox integration tests.
+
 ## [1.4.1] - 2026-12-10
 
 ### Security

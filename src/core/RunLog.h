@@ -17,6 +17,7 @@ public:
     RunLog();
 
     void Write(std::wstring_view line);
+    bool Flush();
     [[nodiscard]] const std::filesystem::path& Path() const noexcept { return path_; }
 
 private:

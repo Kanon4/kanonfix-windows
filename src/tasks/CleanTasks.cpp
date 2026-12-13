@@ -30,7 +30,7 @@ CleanFilter OlderThan(std::chrono::hours age)
 
 TaskOutcome ReportCleaning(TaskContext& context, const CleanStats& stats)
 {
-    context.Log(std::format(L"Deleted {} file(s), {} in use and skipped", stats.filesDeleted, stats.filesSkipped));
+    context.Finding(std::format(L"{} FILES / {} SKIPPED / {}", stats.filesDeleted, stats.filesSkipped, text::Widen(text::FormatBytes(stats.bytesFreed))));
     if (stats.filesSkipped) return TaskOutcome::Warning(std::format("{} SKIPPED", stats.filesSkipped));
     return TaskOutcome::Ok(FreedSummary(stats.bytesFreed));
 }

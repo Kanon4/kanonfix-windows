@@ -22,6 +22,13 @@ public:
     Console(std::span<const TaskDefinition> catalog, TaskRunner& runner, Connectivity& connectivity);
 
     void Update(double now);
+    void ToggleDrawer() { expanded_ = !expanded_; tooltip_.Dismiss(); }
+    void ScrollDrawer(int delta);
+    [[nodiscard]] bool Animating() const { return expanded_ ? drawer_ < 1 : drawer_ > 0; }
+    [[nodiscard]] int Reveal() const noexcept;
+    [[nodiscard]] bool Expanded() const { return expanded_; }
+    [[nodiscard]] bool DrawerHit(Point point) const;
+    void DrawerClick(Point point);
     void Render(Canvas& canvas, double now) const;
 
     [[nodiscard]] Hit HitTest(Point point) const;
@@ -30,6 +37,7 @@ public:
     void Escape() noexcept;
     void Hover(Point point, double now);
     void SelectRoutine() noexcept;
+    void RecallChecks(double now);
     void ClearSelection() noexcept;
 
     [[nodiscard]] bool IsBusy() const noexcept { return snapshot_.running; }
@@ -78,6 +86,14 @@ private:
     double flashUntil_ = 0.0;
     double lastUpdate_ = 0.0;
 
+    void RenderDrawer(Canvas& canvas) const;
+    void UpdateDrawer(double now, double elapsed);
+    int ItemCount() const;
+    bool expanded_ = false;
+    double drawer_ = 0, nextSample_ = 0;
+    int tab_ = 0, offset_ = 0, cpu_ = -1, ram_ = -1, disk_ = -1;
+    ULONGLONG lastTotal_ = 0, lastIdle_ = 0;
+    mutable Canvas tray_{244,117};
     Canvas shell_;
     LcdScreen lcd_;
     HelpPopup popup_;

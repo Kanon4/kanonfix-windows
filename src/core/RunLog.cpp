@@ -73,6 +73,28 @@ bool PrepareFolder(const std::filesystem::path& folder)
     return ready;
 }
 
+// Reports can contain file names, process names and network settings.
+UniqueHandle PrivateFile(const std::filesystem::path& path)
+{
+    UniqueHandle token;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, token.Put())) return {};
+    DWORD bytes{};
+    GetTokenInformation(token.Get(), TokenUser, nullptr, 0, &bytes);
+    std::vector<BYTE> data(bytes);
+    if (!bytes || !GetTokenInformation(token.Get(), TokenUser, data.data(), bytes, &bytes)) return {};
+    LPWSTR sid{};
+    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid, &sid)) return {};
+    const auto security = std::format(L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;{})", sid);
+    LocalFree(sid);
+    PSECURITY_DESCRIPTOR descriptor{};
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(security.c_str(), SDDL_REVISION_1, &descriptor, nullptr)) return {};
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
+    UniqueHandle file(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    LocalFree(descriptor);
+    return file;
+}
+
 std::filesystem::path NewLogPath()
 {
     const std::filesystem::path root = paths::ProgramData() / L"KanonFix";
@@ -87,8 +109,7 @@ std::filesystem::path NewLogPath()
                                            now.wMinute, now.wSecond);
     for (int attempt = 0; attempt < 100; ++attempt) {
         const std::filesystem::path path = folder / (attempt == 0 ? stamp + L".log" : std::format(L"{}-{}.log", stamp, attempt));
-        const UniqueHandle file(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
-                                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        const auto file = PrivateFile(path);
         if (file) {
             return path;
         }
@@ -100,6 +121,13 @@ std::filesystem::path NewLogPath()
 
 RunLog::RunLog() : path_(NewLogPath()), file_(path_, std::ios::binary | std::ios::app)
 {
+}
+
+bool RunLog::Flush()
+{
+    const std::scoped_lock lock(mutex_);
+    file_.flush();
+    return file_.good();
 }
 
 void RunLog::Write(std::wstring_view line)
@@ -142,8 +170,7 @@ std::string Html(std::string_view s)
 bool Save(std::filesystem::path path, const wchar_t* extension, const std::string& data)
 {
     path.replace_extension(extension);
-    UniqueHandle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                                   FILE_FLAG_OPEN_REPARSE_POINT | FILE_ATTRIBUTE_NORMAL, nullptr));
+    auto file = PrivateFile(path);
     DWORD written{};
     return file && WriteFile(file.Get(), data.data(), static_cast<DWORD>(data.size()), &written, nullptr) && written == data.size();
 }

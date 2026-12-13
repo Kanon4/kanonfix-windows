@@ -52,7 +52,10 @@ public:
     bool Start(std::vector<std::size_t> selection);
     void Cancel() noexcept;
 
-    void SetAutoRepair(bool enabled) noexcept { autoRepair_ = enabled; }
+    void SetAutoRepair(bool enabled) noexcept {
+        const std::scoped_lock lock(mutex_);
+        if (!state_.running) autoRepair_ = enabled;
+    }
     [[nodiscard]] bool AutoRepair() const noexcept { return autoRepair_; }
 
     [[nodiscard]] RunSnapshot Snapshot() const;

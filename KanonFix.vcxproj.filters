@@ -61,6 +61,12 @@
     <ClCompile Include="src\platform\Wmi.cpp">
       <Filter>platform</Filter>
     </ClCompile>
+    <ClCompile Include="src\tasks\Analysis.cpp">
+      <Filter>tasks</Filter>
+    </ClCompile>
+    <ClCompile Include="src\tasks\Diagnostics.cpp">
+      <Filter>tasks</Filter>
+    </ClCompile>
     <ClCompile Include="src\tasks\CleanTasks.cpp">
       <Filter>tasks</Filter>
     </ClCompile>
@@ -77,6 +83,9 @@
       <Filter>tasks</Filter>
     </ClCompile>
     <ClCompile Include="src\ui\Canvas.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ui\Drawer.cpp">
       <Filter>ui</Filter>
     </ClCompile>
     <ClCompile Include="src\ui\Console.cpp">

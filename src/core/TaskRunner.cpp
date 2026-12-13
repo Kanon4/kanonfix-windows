@@ -50,10 +50,10 @@ public:
     void Finding(std::wstring_view message) override
     {
         Log(message);
-        auto line = text::Narrow(message.substr(0, 80));
+        auto line = text::Narrow(message.substr(0, 512));
         for (char& c : line) {
             const auto value = static_cast<unsigned char>(c);
-            c = value < 32 || value > 126 ? ' ' : static_cast<char>(std::toupper(value));
+            if (value < 32) c = ' ';
         }
         const std::scoped_lock lock(runner_.mutex_);
         if (runner_.state_.findings.size() >= 256) return;
@@ -61,6 +61,7 @@ public:
         ++runner_.revision_;
     }
 
+    bool FlushLog() override { return log_.Flush(); }
     void Log(std::wstring_view message) override { log_.Write(std::format(L"[{}] {}", label_, message)); }
 
     [[nodiscard]] bool IsCancelled() const override { return runner_.IsCancelRequested(); }
@@ -222,18 +223,23 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
             auto result = queries.at(index).get();
             outcome = std::move(result.first);
             queryTime = result.second;
+        } else if (!IsCheck(task.info) && (log.Path().empty() || !log.Flush())) {
+            outcome = TaskOutcome::Skipped("NO RUN LOG");
         } else if (storageRisk) {
             outcome = TaskOutcome::Skipped("BACK UP FIRST");
         } else if (automatic && (driveWarning || diskEvents || componentBlocked || rebootPending)) {
             outcome = TaskOutcome::Skipped("REVIEW FIRST");
-        } else if ((automatic || requirePoint) && label != kSafetyTask && task.info.page != TaskPage::Scan && task.info.page != TaskPage::Diagnose && !protectedRun) {
+        } else if ((automatic || requirePoint) && label != kSafetyTask && !IsCheck(task.info) && !protectedRun) {
             outcome = TaskOutcome::Skipped("NO RESTORE");
         } else if (label == "SFC FIX" && componentFailed) {
             outcome = TaskOutcome::Skipped("DISM FAILED");
         } else {
             outcome = RunTask(task, context);
         }
-        if (label == kSafetyTask) protectedRun = outcome.status == TaskStatus::Ok;
+        if (label == kSafetyTask) {
+            requirePoint = true;
+            protectedRun = outcome.status == TaskStatus::Ok;
+        }
         if (label == "SMART") {
             storageRisk = outcome.summary == "BACKUP NOW";
             driveWarning = outcome.status != TaskStatus::Ok;
@@ -241,7 +247,7 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
         if (label == "EVENTS") diskEvents = outcome.status != TaskStatus::Ok;
         if (label == "BSOD") crashes = outcome.status == TaskStatus::Warning;
         if (label == "DISM CHK") componentBlocked = outcome.status == TaskStatus::Failed;
-        if (label == "SFC CHK") rebootPending = outcome.restartRequired;
+        if (label == "SFC CHK" || label == "REBOOT") rebootPending |= outcome.restartRequired;
         if ((label == "DISM FIX" || label == "SFC FIX") && outcome.status == TaskStatus::Ok &&
             !outcome.restartRequired && !IsCancelRequested()) {
             const auto check = FindTask(label == "DISM FIX" ? "DISM CHK" : "SFC CHK");

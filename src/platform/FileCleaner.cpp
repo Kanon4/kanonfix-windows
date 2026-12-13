@@ -28,36 +28,11 @@ struct Entry {
     std::uint64_t size = 0;
 };
 
-std::wstring LongPath(const std::filesystem::path& path)
-{
-    std::wstring text = path.lexically_normal().make_preferred().wstring();
-    while (text.size() > 1 && text.back() == L'\\') {
-        text.pop_back();
-    }
-    if (text.starts_with(LR"(\\?\)")) {
-        return text;
-    }
-    if (text.starts_with(LR"(\\)")) {
-        return LR"(\\?\UNC\)" + text.substr(2);
-    }
-    return LR"(\\?\)" + text;
-}
-
 bool IsReparsePoint(HANDLE handle) noexcept
 {
     FILE_ATTRIBUTE_TAG_INFO info{};
     return !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info)) ||
            (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-}
-
-UniqueHandle OpenRoot(const std::filesystem::path& folder, ACCESS_MASK access)
-{
-    UniqueHandle handle(CreateFileW(LongPath(folder).c_str(), access | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, kShareAll,
-                                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (!handle || IsReparsePoint(handle.Get())) {
-        return {};
-    }
-    return handle;
 }
 
 UniqueHandle OpenChild(HANDLE parent, const std::wstring& name, ACCESS_MASK access, Kind kind)
@@ -71,15 +46,53 @@ UniqueHandle OpenChild(HANDLE parent, const std::wstring& name, ACCESS_MASK acce
 
     HANDLE raw = nullptr;
     IO_STATUS_BLOCK status{};
-    if (!NT_SUCCESS(NtCreateFile(&raw, access | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attributes, &status, nullptr, 0, kShareAll,
-                                 FILE_OPEN, kOpenOptions | static_cast<ULONG>(kind), nullptr, 0))) {
+    const auto statusCode = NtCreateFile(&raw, access | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attributes, &status, nullptr, 0, kShareAll,
+                                 FILE_OPEN, kOpenOptions | static_cast<ULONG>(kind), nullptr, 0);
+    if (!NT_SUCCESS(statusCode)) {
+        SetLastError(RtlNtStatusToDosError(statusCode));
         return {};
     }
     UniqueHandle handle(raw);
     if (IsReparsePoint(handle.Get())) {
+        handle.Reset();
+        SetLastError(ERROR_ACCESS_DENIED);
         return {};
     }
     return handle;
+}
+
+// Pin every ancestor. Opening only the final directory with OPEN_REPARSE_POINT
+// would still permit a junction in the middle of the path.
+UniqueHandle OpenRoot(const std::filesystem::path& folder, ACCESS_MASK access)
+{
+    const auto root = folder.root_path();
+    if (!folder.is_absolute() || root.native().size() != 3 || root.native()[1] != L':' ||
+        GetDriveTypeW(root.c_str()) != DRIVE_FIXED || folder.relative_path().empty()) {
+        SetLastError(ERROR_INVALID_NAME);
+        return {};
+    }
+    UniqueHandle current(CreateFileW(root.c_str(), FILE_TRAVERSE | FILE_READ_ATTRIBUTES, kShareAll, nullptr,
+                                     OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!current || IsReparsePoint(current.Get())) return {};
+    const auto relative = folder.relative_path();
+    for (auto it = relative.begin(); it != relative.end(); ++it) {
+        const auto& name = it->native();
+        if (name.empty() || name == L"." || name == L".." || name.find(L':') != std::wstring::npos ||
+            name.size() > 255) {
+            SetLastError(ERROR_INVALID_NAME);
+            return {};
+        }
+        const auto rights = std::next(it) == relative.end() ? access | FILE_LIST_DIRECTORY : FILE_TRAVERSE;
+        auto next = OpenChild(current.Get(), name, rights, Kind::Folder);
+        if (!next) {
+            const auto error = GetLastError();
+            current.Reset();
+            SetLastError(error);
+            return {};
+        }
+        current = std::move(next);
+    }
+    return current;
 }
 
 std::vector<Entry> ListFolder(HANDLE folder)
@@ -133,15 +146,18 @@ bool IsOldEnough(std::uint64_t time, std::chrono::hours minimumAge) noexcept
     return now - time >= static_cast<std::uint64_t>(seconds) * ticksPerSecond;
 }
 
-void CleanFolder(HANDLE folder, const CleanFilter& filter, CleanStats& stats)
+void CleanFolder(HANDLE folder, const CleanFilter& filter, CleanStats& stats, unsigned depth = 0)
 {
+    if (depth >= 96) { ++stats.filesSkipped; return; }
     for (const Entry& entry : ListFolder(folder)) {
         if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) {
             continue;
         }
         if (entry.attributes & FILE_ATTRIBUTE_DIRECTORY) {
             if (const UniqueHandle child = OpenChild(folder, entry.name, FILE_LIST_DIRECTORY, Kind::Folder)) {
-                CleanFolder(child.Get(), filter, stats);
+                CleanFolder(child.Get(), filter, stats, depth + 1);
+            } else {
+                ++stats.filesSkipped;
             }
             if (IsOldEnough(entry.created, filter.minimumAge)) {
                 if (const UniqueHandle child = OpenChild(folder, entry.name, DELETE, Kind::Folder)) {
@@ -163,8 +179,9 @@ void CleanFolder(HANDLE folder, const CleanFilter& filter, CleanStats& stats)
     }
 }
 
-std::uint64_t MeasureFolder(HANDLE folder)
+std::uint64_t MeasureFolder(HANDLE folder, unsigned depth = 0)
 {
+    if (depth >= 96) return 0;
     std::uint64_t total = 0;
     for (const Entry& entry : ListFolder(folder)) {
         if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) {
@@ -173,7 +190,7 @@ std::uint64_t MeasureFolder(HANDLE folder)
         if (!(entry.attributes & FILE_ATTRIBUTE_DIRECTORY)) {
             total += entry.size;
         } else if (const UniqueHandle child = OpenChild(folder, entry.name, FILE_LIST_DIRECTORY, Kind::Folder)) {
-            total += MeasureFolder(child.Get());
+            total += MeasureFolder(child.Get(), depth + 1);
         }
     }
     return total;

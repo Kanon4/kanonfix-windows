@@ -4,8 +4,8 @@
 // MINOR for new features, PATCH for fixes only. Every change is recorded in CHANGELOG.md.
 // This header is shared with the resource compiler, so it must stay preprocessor-only.
 
-#define KANONFIX_VERSION_MAJOR 1
-#define KANONFIX_VERSION_MINOR 9
+#define KANONFIX_VERSION_MAJOR 2
+#define KANONFIX_VERSION_MINOR 0
 #define KANONFIX_VERSION_PATCH 0
 #define KANONFIX_VERSION_BUILD 0
 

@@ -59,8 +59,9 @@ Console::Console(std::span<const TaskDefinition> catalog, TaskRunner& runner, Co
 
 void Console::Update(double now)
 {
-    const double elapsed = lastUpdate_ > 0.0 ? now - lastUpdate_ : 0.0;
+    const double elapsed = lastUpdate_ > 0.0 ? std::max(0.0, now - lastUpdate_) : 0.0;
     lastUpdate_ = now;
+    UpdateDrawer(now, elapsed);
 
     runner_.Refresh(snapshot_, revision_);
     online_ = connectivity_.IsOnline();
@@ -77,6 +78,7 @@ void Console::Render(Canvas& canvas, double now) const
     art::DrawControls(canvas, pressed, online_);
     lcd_.Render(canvas, {layout::kLcd.x, layout::kLcd.y}, ScreenContent(), now);
     RenderList(canvas, now);
+    RenderDrawer(canvas);
     popup_.Render(canvas, now, online_);
     tooltip_.Render(canvas, now);
 }
@@ -135,7 +137,8 @@ void Console::Press(Control control, double now)
 
 void Console::Escape() noexcept
 {
-    popup_.Close();
+    if (popup_.IsOpen()) popup_.Close();
+    else expanded_ = false;
 }
 
 void Console::Activate(Control control, std::size_t task, double now)
@@ -222,6 +225,24 @@ void Console::SelectRoutine() noexcept
     showResults_ = false;
 }
 
+void Console::RecallChecks(double now)
+{
+    if (snapshot_.running) return;
+    ULONGLONG mask{};
+    DWORD bytes = sizeof(mask);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\KanonFix", L"ChecksV2", RRF_RT_REG_QWORD, nullptr, &mask, &bytes) != ERROR_SUCCESS) {
+        Flash("NO HISTORY", now);
+        return;
+    }
+    ClearSelection();
+    runner_.SetAutoRepair(false);
+    for (size_t i = 0; i < catalog_.size() && i < 64; ++i)
+        checked_[i] = IsCheck(catalog_[i].info) && (mask & (1ULL << i)) != 0;
+    tab_ = 1;
+    offset_ = 0;
+    expanded_ = true;
+}
+
 void Console::ClearSelection() noexcept
 {
     if (snapshot_.running) {
@@ -263,6 +284,7 @@ void Console::Toggle(std::size_t task, double now)
         Flash("NEEDS NET", now);
         return;
     }
+    offset_ = 0;
     checked_[task] = !checked_[task];
     showResults_ = false;
 }
@@ -294,7 +316,7 @@ void Console::StartRun(double now)
     bool changes = runner_.AutoRepair();
     for (const auto index : selection) {
         const auto& info = catalog_[index].info;
-        if (info.page == TaskPage::Scan || info.page == TaskPage::Diagnose) continue;
+        if (IsCheck(info)) continue;
         changes = true;
         plan += std::wstring(info.label.begin(), info.label.end()) + L"  ";
         plan += std::wstring(info.helpEnglish.begin(), info.helpEnglish.end()) + L"\n";
@@ -302,7 +324,12 @@ void Console::StartRun(double now)
     if (runner_.AutoRepair()) plan += L"Auto: RESTORE then DISM / SFC if needed.\n";
     if (changes && MessageBoxW(GetActiveWindow(), (plan + L"\nChanges may be permanent. Continue?").c_str(),
                                L"KanonFix - Review changes", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
+    ULONGLONG checks = 0;
+    for (auto i : selection) if (i < 64 && IsCheck(catalog_[i].info)) checks |= 1ULL << i;
     if (runner_.Start(std::move(selection))) {
+        // Persist selection only. Loading is an explicit user action, never a startup command.
+        if (checks) RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\KanonFix", L"ChecksV2", REG_QWORD, &checks, sizeof(checks));
+        offset_ = 0;
         runner_.Refresh(snapshot_, revision_);
         showResults_ = true;
         flashUntil_ = 0.0;

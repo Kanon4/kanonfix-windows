@@ -13,6 +13,7 @@ namespace kf::paths {
 [[nodiscard]] std::filesystem::path ProgramData();
 [[nodiscard]] std::filesystem::path ProgramFiles();
 [[nodiscard]] std::filesystem::path Desktop();
+[[nodiscard]] std::filesystem::path Downloads();
 
 [[nodiscard]] std::wstring SystemDrive();
 [[nodiscard]] std::wstring Quoted(const std::filesystem::path& path);

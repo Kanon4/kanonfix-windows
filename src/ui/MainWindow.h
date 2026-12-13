@@ -52,6 +52,7 @@ private:
 
     Canvas art_;
     Canvas previous_;
+    int previousHeight_ = 0;
     bool refreshAll_ = true;
     UINT frameInterval_ = 0;
     int scale_ = 2;

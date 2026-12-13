@@ -5,7 +5,7 @@
 namespace kf::ui::layout {
 
 inline constexpr int kCanvasWidth = 336;
-inline constexpr int kCanvasHeight = 156;
+inline constexpr int kCanvasHeight = 264;
 
 inline constexpr Rect kBody{8, 8, 320, 125};
 inline constexpr int kBodyRadius = 52;

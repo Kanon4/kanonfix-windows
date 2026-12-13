@@ -301,8 +301,9 @@ TaskOutcome ScanSystemDrive(TaskContext& context)
     }
     switch (result.exitCode) {
     case 0:
-    case 2:
         return TaskOutcome::Ok("NO PROBLEMS");
+    case 2:
+        return TaskOutcome::Warning("CHECK LOG");
     case 1:
         return TaskOutcome::Ok("FIXED ONLINE");
     case 3:

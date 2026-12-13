@@ -8,8 +8,8 @@
 
 namespace kf {
 
-enum class TaskPage { Scan, Fix, Clean, Network, Diagnose, Tools };
-inline constexpr int kPageCount = 6;
+enum class TaskPage { Scan, Fix, Clean, Network, Diagnose, Tools, Analyze };
+inline constexpr int kPageCount = 7;
 
 enum class TaskIcon { Shield, File, Grass, Trash, Heart, Globe, Scroll, Chip, Skull, Chest, Clock, Gear };
 enum class TaskTint { Blue, Paper, Grass, Red, Wood, Chip, Bone, Gray, Sky, Gold };
@@ -37,6 +37,7 @@ public:
     virtual void SetProgress(int percent) = 0;
     virtual void SetDetail(std::string_view detail) = 0;
     virtual void Finding(std::wstring_view message) { Log(message); }
+    virtual bool FlushLog() { return true; }
     virtual void Log(std::wstring_view message) = 0;
     [[nodiscard]] virtual bool IsCancelled() const = 0;
     [[nodiscard]] virtual HANDLE CancelEvent() const = 0;
@@ -57,6 +58,12 @@ struct TaskInfo {
     std::string_view helpEnglish;
     std::wstring_view helpArabic;
 };
+
+inline bool IsCheck(const TaskInfo& info) noexcept
+{
+    return info.page == TaskPage::Scan || info.page == TaskPage::Diagnose ||
+           info.page == TaskPage::Analyze || info.label == "USB TEST";
+}
 
 struct TaskDefinition {
     TaskInfo info;

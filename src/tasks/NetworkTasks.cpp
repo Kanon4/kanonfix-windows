@@ -198,11 +198,20 @@ TaskOutcome ResetNetworkStack(TaskContext& context)
 {
     const std::wstring netsh = paths::SystemTool(L"netsh.exe");
 
+    context.SetDetail("SAVING CONFIG");
+    // Preserve a human-readable record only. Never replay commands from a log.
+    for (const auto arg : {L" interface ipv4 dump", L" interface ipv6 dump"}) {
+        const auto saved = RunTool(context, netsh + arg);
+        if (saved.cancelled || context.IsCancelled()) return TaskOutcome::Cancelled();
+        if (!saved.started || saved.exitCode || saved.output.empty()) return TaskOutcome::Failed("NO BACKUP");
+    }
+    if (!context.FlushLog()) return TaskOutcome::Failed("NO BACKUP");
     context.SetDetail("WINSOCK RESET");
     const ProcessResult winsock = RunTool(context, netsh + L" winsock reset");
     context.SetProgress(50);
 
     context.SetDetail("TCP/IP RESET");
+    if (winsock.cancelled || context.IsCancelled()) return TaskOutcome::Cancelled();
     const ProcessResult tcpip = RunTool(context, netsh + L" int ip reset");
     if (winsock.cancelled || tcpip.cancelled) {
         return TaskOutcome::Cancelled();

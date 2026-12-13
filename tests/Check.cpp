@@ -7,17 +7,19 @@
 #include "ui/Console.h"
 #include "ui/Layout.h"
 #include <iostream>
+#include <format>
+#include "ui/MainWindow.h"
+#include <algorithm>
 #include <set>
 #include <fstream>
 #include <stdexcept>
 using namespace kf;
-void Check(bool pass, const char* name)
-{
+void Check(bool pass, const char *name) {
     std::cout << (pass ? "PASS " : "FAIL ") << name << std::endl;
-    if (!pass) throw std::runtime_error(name);
+    if (!pass)
+        throw std::runtime_error(name);
 }
-RunSnapshot Wait(TaskRunner& runner)
-{
+RunSnapshot Wait(TaskRunner &runner) {
     auto last = size_t(-1);
     while (true) {
         auto s = runner.Snapshot();
@@ -25,66 +27,255 @@ RunSnapshot Wait(TaskRunner& runner)
             std::cout << "step " << s.position << "/" << s.total << std::endl;
             last = s.position;
         }
-        if (!s.running) return s;
+        if (!s.running)
+            return s;
         Sleep(100);
     }
 }
 
-int main(int argc, char** argv)
-{
+void Capture(const ui::Canvas &canvas, const char *name, int height = ui::layout::kCanvasHeight) {
+    std::ofstream file(name, std::ios::binary);
+    file << "P6\n" << canvas.Width() * 2 << " " << height * 2 << "\n255\n";
+    for (int y = 0; y < height * 2; ++y)
+        for (int x = 0; x < canvas.Width() * 2; ++x) {
+            auto p = canvas.Pixel(x / 2, y / 2);
+            if (!p.a)
+                p = ui::Hex(0x101318);
+            file.put(p.r).put(p.g).put(p.b);
+        }
+}
+
+int main(int argc, char **argv) {
     const ComApartment com(COINIT_APARTMENTTHREADED);
     Connectivity net;
     TaskDefinition fake[] = {
-        {{.label="SFC CHK", .repairs={"DISM FIX","SFC FIX"}}, [](TaskContext&){return TaskOutcome::Warning("TEST").WithRepair();}},
-        {{.label="RESTORE", .page=TaskPage::Fix}, [](TaskContext&){return TaskOutcome::Failed("PROTECTION OFF");}},
-        {{.label="DISM FIX", .page=TaskPage::Fix}, [](TaskContext&){return TaskOutcome::Ok("MOCK");}},
-        {{.label="SFC FIX", .page=TaskPage::Fix}, [](TaskContext&){return TaskOutcome::Ok("MOCK");}},
-        {{.label="SMART"}, [](TaskContext&){return TaskOutcome::Failed("BACKUP NOW");}}
-    };
+        {{.label = "SFC CHK", .repairs = {"DISM FIX", "SFC FIX"}},
+         [](TaskContext &) { return TaskOutcome::Warning("TEST").WithRepair(); }},
+        {{.label = "RESTORE", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Failed("PROTECTION OFF"); }},
+        {{.label = "DISM FIX", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Ok("MOCK"); }},
+        {{.label = "SFC FIX", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Ok("MOCK"); }},
+        {{.label = "SMART"}, [](TaskContext &) { return TaskOutcome::Failed("BACKUP NOW"); }}};
     TaskRunner mock(fake, net);
     Check(!mock.Start({}) && !mock.Start({99}), "invalid selection");
-    Check(!mock.AutoRepair() && mock.Start({0,0}), "safe default");
+    Check(!mock.AutoRepair() && mock.Start({0, 0}), "safe default");
     auto r = Wait(mock);
-    Check(r.total==1 && r.repairsAdded==0,"deduplication and scan only");
+    Check(r.total == 1 && r.repairsAdded == 0, "deduplication and scan only");
     mock.SetAutoRepair(true);
     mock.Start({0});
     r = Wait(mock);
-    Check(r.statuses[1]==TaskStatus::Failed && r.skipped==2,"failed restore blocks both repairs");
-    mock.Start({0,2,4});
+    Check(r.statuses[1] == TaskStatus::Failed && r.skipped == 2, "failed restore blocks both repairs");
+    mock.Start({0, 2, 4});
     r = Wait(mock);
-    Check(r.skipped==2 && r.failures==1,"critical disk preflight");
+    Check(r.skipped == 2 && r.failures == 1, "critical disk preflight");
+    fake[1].run = [](TaskContext&) { return TaskOutcome::Ok("RESTORED"); };
+    fake[2].run = [](TaskContext&) { return TaskOutcome::Failed("DISM FAIL"); };
+    mock.Start({0});
+    r = Wait(mock);
+    Check(r.statuses[1]==TaskStatus::Ok && r.statuses[2]==TaskStatus::Failed && r.statuses[3]==TaskStatus::Skipped,
+          "failed component repair prevents dependent action");
+    fake[0].run = [](TaskContext& ctx) {
+        ctx.Finding(L"Report <test> \"quote\" & text");
+        return TaskOutcome::Ok("CLEAN");
+    };
+    mock.Start({0,3});
+    r = Wait(mock);
+    Check(r.summaries[3]=="VERIFIED" && r.reportsReady, "successful repair verified");
+    auto report = mock.LastLogPath();
+    std::ifstream html(report.replace_extension(".html"));
+    const std::string content((std::istreambuf_iterator<char>(html)),std::istreambuf_iterator<char>());
+    Check(content.find("&lt;test&gt;")!=std::string::npos && content.find("<test>")==std::string::npos,"report escaping");
+    fake[0].run = [](TaskContext& ctx) {
+        WaitForSingleObject(ctx.CancelEvent(), 2000);
+        return ctx.IsCancelled() ? TaskOutcome::Cancelled() : TaskOutcome::Failed("MISSED STOP");
+    };
+    mock.Start({0, 1});
+    Check(!mock.Start({1}),"parallel run refused");
+    mock.Cancel();
+    r=Wait(mock);
+    Check(r.skipped==2 && !r.failures,"cancel stops pending tasks");
     auto tasks = TaskCatalog();
     std::set<std::string_view> labels;
     std::vector<size_t> selection;
-    for (size_t i=0;i<tasks.size();++i) {
-        const auto& info = tasks[i].info;
-        if (!labels.insert(info.label).second || !tasks[i].run || info.helpArabic.empty() || info.helpEnglish.empty()) return 2;
-        if (info.routine && info.page != TaskPage::Scan) return 3;
-        for (auto repair : info.repairs) if (!repair.empty() && repair!="DISM FIX" && repair!="SFC FIX") return 4;
-        if (info.page==TaskPage::Scan || info.page==TaskPage::Diagnose) selection.push_back(i);
+    for (size_t i = 0; i < tasks.size(); ++i) {
+        const auto &info = tasks[i].info;
+        if (!labels.insert(info.label).second || !tasks[i].run || info.helpArabic.empty() || info.helpEnglish.empty())
+            return 2;
+        if (info.routine && info.page != TaskPage::Scan)
+            return 3;
+        for (auto repair : info.repairs)
+            if (!repair.empty() && repair != "DISM FIX" && repair != "SFC FIX")
+                return 4;
+        if (IsCheck(info))
+            selection.push_back(i);
+    }
+    for (int page=0;page<kPageCount;++page) {
+        const auto rows=std::ranges::count_if(tasks,[&](const auto& task) {
+            return static_cast<int>(task.info.page)==page && task.info.label.size()<=8;
+        });
+        Check(rows==7,"seven visible rows");
     }
     std::cout << "catalog " << tasks.size() << std::endl;
-    TaskRunner runner(tasks,net);
-    if (argc!=2) return 0;
+    TaskRunner runner(tasks, net);
+    if (argc != 2)
+        return 0;
     std::string mode = argv[1];
-    bool threw=false;
-    try { (void)QueryEvents(L"Nonexistent-KanonFix-Channel",L"*",1); } catch(...) {threw=true;}
-    Check(threw,"missing log is not healthy");
-    if (mode=="--quick") {
-        std::erase_if(selection, [&](size_t i) {
-            const auto name=tasks[i].info.label;
-            return name=="DISM CHK" || name=="SFC CHK" || name=="DISK";
-        });
-        for(size_t i=0;i<tasks.size();++i) if(tasks[i].info.label=="USB TEST") selection.push_back(i);
+    bool threw = false;
+    try {
+        (void)QueryEvents(L"Nonexistent-KanonFix-Channel", L"*", 1);
+    } catch (...) {
+        threw = true;
     }
-    if (mode=="--scan" || mode=="--quick") {
+    Check(threw, "missing log is not healthy");
+    if (mode == "--sandbox-services") {
+        // Only run this integration test in an isolated disposable Windows Sandbox.
+        if (GetFileAttributesW(L"C:\\Users\\WDAGUtilityAccount") == INVALID_FILE_ATTRIBUTES)
+            return 55;
+        selection.clear();
+        for (size_t i = 0; i < tasks.size(); ++i) {
+            const auto name = tasks[i].info.label;
+            if (name == "DNS" || name == "PRINT" || name == "FONT FIX" || name == "AUDIO")
+                selection.push_back(i);
+        }
+        if (!runner.Start(selection))
+            return 5;
+        const auto result = Wait(runner);
+        for (auto i : selection)
+            std::cout << tasks[i].info.label << " " << StatusName(result.statuses[i]) << " " << result.summaries[i] << std::endl;
+        Check(result.finished && result.reportsReady, "services completed");
+    }
+    if (mode == "--fixtures") {
+        // Only delete files we create ourselves inside a new test directory.
+        auto root =
+            std::filesystem::temp_directory_path() / std::format(L"KanonFix-{}-{}", GetCurrentProcessId(), GetTickCount64());
+        Check(std::filesystem::create_directory(root), "new test folder");
+        std::ofstream(root / "new.txt") << "new";
+        std::ofstream(root / "old.txt") << "old";
+        std::filesystem::last_write_time(root / "old.txt", std::filesystem::file_time_type::clock::now() - std::chrono::days(60));
+        CleanFilter filter;
+        filter.minimumAge = std::chrono::hours(24 * 30);
+        auto stats = DeleteContents(root, filter);
+        Check(stats.filesDeleted == 1 && stats.bytesFreed == 3 && std::filesystem::exists(root / "new.txt") &&
+                  !std::filesystem::exists(root / "old.txt"),
+              "age filter preserves recent files");
+        std::filesystem::remove(root / "new.txt");
+        std::filesystem::remove(root);
+    }
+    if (mode == "--release") {
+        wchar_t module[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, module, MAX_PATH);
+        auto exe = std::filesystem::path(module).parent_path() / L"KanonFix.exe";
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION pi{};
+        Check(CreateProcessW(exe.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &pi) != FALSE,
+              "start release");
+        UniqueHandle process(pi.hProcess), thread(pi.hThread);
+        WaitForInputIdle(process.Get(), 10000);
+        const auto hwnd = FindWindowW(ui::MainWindow::kClassName, nullptr);
+        DWORD pid{};
+        GetWindowThreadProcessId(hwnd, &pid);
+        Check(hwnd && pid == pi.dwProcessId, "release UI");
+        RECT before{}, after{};
+        GetWindowRect(hwnd, &before);
+        PostMessageW(hwnd, WM_KEYDOWN, VK_TAB, 0);
+        Sleep(1000);
+        GetWindowRect(hwnd, &after);
+        Check(after.bottom - after.top > before.bottom - before.top, "release tray");
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        Check(WaitForSingleObject(process.Get(), 10000) == WAIT_OBJECT_0, "release closes");
+    }
+    if (mode == "--ui") {
+        ui::Console view(tasks, runner, net);
+        ui::Canvas canvas(ui::layout::kCanvasWidth, ui::layout::kCanvasHeight);
+        view.Update(1);
+        view.Render(canvas, 1);
+        Capture(canvas, "closed.ppm", 156);
+        double time=1;
+        for(int page=0;page<kPageCount;++page) {
+            for(int row=0;row<7;++row) {
+                view.Press(ui::Control::ButtonB,time);
+                view.Render(canvas,time+2);
+                auto overlay=view.ArabicText(time+2);
+                if(!overlay || overlay->text.empty()) return 15;
+                view.Escape();
+                view.Press(ui::Control::Down,time);
+            }
+            view.Press(ui::Control::Right,time);
+        }
+        Check(!runner.Snapshot().running,"49 help panels without starting a task");
+        Check(view.DrawerHit({168, 138}) && !view.DrawerHit({168, 180}), "closed hit area");
+        view.DrawerClick({168, 138});
+        view.Update(1.21);
+        Check(view.Reveal() >= 57 && view.Reveal() <= 60, "half-open");
+        view.ToggleDrawer();
+        view.Update(1.5);
+        Check(!view.Reveal(), "mid-animation reversal");
+        view.ToggleDrawer();
+        view.Update(2);
+        Sleep(1050);
+        view.Update(3.1);
+        view.Render(canvas, 3.1);
+        Capture(canvas, "open.ppm");
+        Check(view.Reveal() == 117 && view.DrawerHit({168, 180}), "open hit area");
+        view.DrawerClick({125, 158});
+        view.ScrollDrawer(1);
+        view.Render(canvas, 3.2);
+        Capture(canvas, "plan.ppm");
+        view.Press(ui::Control::ButtonB, 3.3);
+        view.Update(5.4);
+        Check(view.ArabicText(5.4).has_value(), "Arabic help visible");
+        view.Escape();
+        view.Escape();
+        view.Update(6.0);
+        Check(view.Reveal() == 0 && !view.ArabicText(6.0), "Escape closes help then tray");
+        ui::MainWindow win(GetModuleHandleW(nullptr), view, runner);
+        Check(win.IsCreated(), "native layered window");
+        auto h = FindWindowW(ui::MainWindow::kClassName, nullptr);
+        Check(h != nullptr, "window handle");
+        RECT a{}, b{};
+        GetWindowRect(h, &a);
+        SendMessageW(h, WM_KEYDOWN, VK_TAB, 0);
+        Sleep(550);
+        SendMessageW(h, WM_TIMER, 1, 0);
+        GetWindowRect(h, &b);
+        std::cout << "height closed=" << a.bottom - a.top << " open=" << b.bottom - b.top << " tray=" << view.Reveal()
+                  << std::endl;
+        Check(b.bottom - b.top > a.bottom - a.top, "window expands");
+        SendMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM((b.right - b.left) / 2, (b.right - b.left) * 138 / 336));
+        Sleep(550);
+        SendMessageW(h, WM_TIMER, 1, 0);
+        GetWindowRect(h, &b);
+        Check(b.bottom - b.top == a.bottom - a.top, "pointer closes tray");
+        SendMessageW(h, WM_CLOSE, 0, 0);
+    }
+    if (mode == "--quick") {
+        std::erase_if(selection, [&](size_t i) {
+            const auto name = tasks[i].info.label;
+            return name == "DISM CHK" || name == "SFC CHK" || name == "DISK";
+        });
+    }
+    if (mode == "--scan" || mode == "--quick") {
         runner.Start(selection);
-        auto state=Wait(runner);
+        auto state = Wait(runner);
+        if (mode=="--quick") {
+            ui::Console summary(tasks,runner,net);
+            ui::Canvas image(ui::layout::kCanvasWidth,ui::layout::kCanvasHeight);
+            summary.Update(1);
+            summary.ToggleDrawer();
+            summary.Update(2);
+            summary.DrawerClick({195,159});
+            summary.Render(image,2);
+            Capture(image,"results.ppm");
+            summary.DrawerClick({245,159});
+            summary.Render(image,2);
+            Capture(image,"details.ppm");
+        }
         for (auto i : selection)
             std::cout << tasks[i].info.label << " " << StatusName(state.statuses[i]) << " " << state.summaries[i] << std::endl;
-        Check(state.finished && !state.repairsAdded,"diagnostics completed");
-        Check(state.reportsReady,"reports saved");
-        for (const auto& item : state.findings) std::cout << item << std::endl;
+        Check(state.finished && !state.repairsAdded, "diagnostics completed");
+        Check(state.reportsReady, "reports saved");
+        for (const auto &item : state.findings)
+            std::cout << item << std::endl;
         std::cout << runner.LastLogPath().string() << std::endl;
     }
 }

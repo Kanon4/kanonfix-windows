@@ -22,7 +22,7 @@ constexpr double kLcdGridShade = 0.92;
 constexpr int kIconSize = 32;
 constexpr wchar_t kTitle[] = L"KanonFix";
 
-enum MenuCommand : UINT { kOpenLog = 1, kReports, kRoutine, kClearTicks, kAutoRepair, kAlwaysOnTop, kMinimize, kStop, kExit };
+enum MenuCommand : UINT { kOpenLog = 1, kReports, kRecovery, kRecall, kRoutine, kClearTicks, kAutoRepair, kAlwaysOnTop, kMinimize, kStop, kExit };
 
 std::uint32_t Premultiplied(Rgba color, double shade = 1.0)
 {
@@ -81,7 +81,7 @@ MainWindow::MainWindow(HINSTANCE instance, Console& console, TaskRunner& runner)
     GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
     const RECT& work = monitor.rcWork;
     const int width = art_.Width() * scale_;
-    const int height = art_.Height() * scale_;
+    const int height = 156 * scale_;
     SetWindowPos(window_, nullptr, work.left + (work.right - work.left - width) / 2, work.top + (work.bottom - work.top - height) / 2,
                  width, height, SWP_NOZORDER | SWP_NOACTIVATE);
 
@@ -142,7 +142,15 @@ LRESULT MainWindow::Handle(UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     case WM_NCHITTEST:
         return HitTest(lParam);
+    case WM_MOUSEWHEEL:
+        if (console_.Expanded()) console_.ScrollDrawer(GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? -1 : 1);
+        return 0;
     case WM_LBUTTONDOWN:
+        if (const auto point = ToArt({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}); console_.DrawerHit(point)) {
+            console_.DrawerClick(point);
+            Frame();
+            return 0;
+        }
         if (console_.Click(ToArt({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}), Now()) == Control::Power) {
             PostMessageW(window_, WM_CLOSE, 0, 0);
         }
@@ -241,7 +249,7 @@ void MainWindow::Frame()
 {
     const double now = Now();
     const bool hidden = IsIconic(window_);
-    const UINT interval = hidden ? 250 : (console_.IsBusy() ? kFrameMilliseconds : 42);
+    const UINT interval = hidden ? 250 : (console_.IsBusy() || console_.Animating() ? kFrameMilliseconds : 42);
     if (interval != frameInterval_) {
         SetTimer(window_, kFrameTimer, interval, nullptr);
         frameInterval_ = interval;
@@ -256,6 +264,7 @@ void MainWindow::Frame()
     refreshAll_ |= overlay;
     Upscale();
     previous_.CopyFrom(art_);
+    previousHeight_ = std::max(156, 147 + console_.Reveal());
     refreshAll_ = overlay;
     DrawArabic(now);
     Present();
@@ -265,10 +274,10 @@ void MainWindow::Upscale()
 {
     const int width = art_.Width() * scale_;
     const Rect lcd = layout::kLcd;
-    for (int y = 0; y < art_.Height(); ++y) {
+    for (int y = 0; y < std::max(156, 147 + console_.Reveal()); ++y) {
         for (int x = 0; x < art_.Width(); ++x) {
             const Rgba color = art_.Pixel(x, y);
-            if (!refreshAll_) {
+            if (!refreshAll_ && y < previousHeight_) {
                 const auto old = previous_.Pixel(x, y);
                 if (old.r == color.r && old.g == color.g && old.b == color.b && old.a == color.a) continue;
             }
@@ -317,7 +326,16 @@ void MainWindow::DrawArabic(double now)
 
 void MainWindow::Present()
 {
-    SIZE size{art_.Width() * scale_, art_.Height() * scale_};
+    SIZE size{art_.Width() * scale_, std::max(156, 147 + console_.Reveal()) * scale_};
+    if (console_.Animating() && console_.Expanded()) {
+        RECT bounds{};
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (GetWindowRect(window_, &bounds) && GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            const int y = std::max<int>(monitor.rcWork.top, monitor.rcWork.bottom - size.cy);
+            if (bounds.top > y) SetWindowPos(window_, nullptr, bounds.left, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     POINT origin{};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     UpdateLayeredWindow(window_, nullptr, nullptr, &size, memoryDc_, &origin, 0, &blend, ULW_ALPHA);
@@ -326,6 +344,7 @@ void MainWindow::Present()
 LRESULT MainWindow::HitTest(LPARAM lParam)
 {
     const Point point = ScreenToArt(lParam);
+    if (console_.DrawerHit(point)) return HTCLIENT;
     if (console_.HitTest(point).control != Control::None) {
         return HTCLIENT;
     }
@@ -336,6 +355,13 @@ void MainWindow::OnKey(WPARAM key)
 {
     Control control = Control::None;
     switch (key) {
+    case VK_TAB:
+        console_.ToggleDrawer();
+        Frame();
+        return;
+    case VK_HOME:
+        console_.ScrollDrawer(-256);
+        return;
     case VK_UP:
         control = Control::Up;
         break;
@@ -385,6 +411,8 @@ void MainWindow::ShowMenu(POINT screen)
     AppendMenuW(menu, MF_STRING | (hasLog ? 0 : MF_GRAYED), kOpenLog, L"Open last log");
     AppendMenuW(menu, MF_STRING | (runner_.Snapshot().reportsReady ? 0 : MF_GRAYED), kReports, L"Show reports (TXT, HTML, JSON)");
     const UINT idleOnly = console_.IsBusy() ? MF_GRAYED : 0;
+    AppendMenuW(menu, MF_STRING | idleOnly, kRecall, L"Reload previous checks (review only)");
+    AppendMenuW(menu, MF_STRING | idleOnly, kRecovery, L"Open Windows System Restore...");
     AppendMenuW(menu, MF_STRING | idleOnly, kRoutine, L"Scan only (disable auto-repair)");
     AppendMenuW(menu, MF_STRING | idleOnly, kClearTicks, L"Untick everything");
     AppendMenuW(menu, MF_STRING | idleOnly | (runner_.AutoRepair() ? MF_CHECKED : 0), kAutoRepair, L"Auto-repair what scans find");
@@ -410,6 +438,20 @@ void MainWindow::ShowMenu(POINT screen)
     case kOpenLog:
         OpenLastLog();
         break;
+    case kRecall:
+        console_.RecallChecks(Now());
+        break;
+    case kRecovery: {
+        auto wizard = paths::SystemDirectory() / L"rstrui.exe";
+        STARTUPINFOW start{};
+        start.cb = sizeof(start);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(wizard.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, wizard.parent_path().c_str(), &start, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else MessageBoxW(window_, L"System Restore is unavailable.", kTitle, MB_OK | MB_ICONWARNING);
+        break;
+    }
     case kRoutine:
         runner_.SetAutoRepair(false);
         console_.SelectRoutine();

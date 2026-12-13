@@ -1,0 +1,33 @@
+# KanonFix 2.0 test guide
+
+## Disposable Windows Sandbox
+
+Use a Windows host with Windows Sandbox and the wsb command, Visual Studio 2026 C++ tools and the Windows SDK. The script builds the x64 release and a separate console test binary. Only the test binary accepts test switches. The portable application does not expose an unattended repair command.
+
+```powershell
+.\tests\Sandbox.ps1
+.\tests\Sandbox.ps1 -FullScan -ServiceTests
+```
+
+The runner creates a new instance with networking, clipboard sharing and GPU virtualization disabled. It maps a read-only binary directory and a new writable result directory. It closes that instance in a finally block. Results stay in the unique obj subdirectory printed at exit.
+
+- Basic checks use synthetic task outcomes for ordering, critical disk health, failed restore, repair dependencies, verification, overlap rejection and cancellation. They also check invalid selection, escaping and missing event logs.
+- UI checks validate the seven rows on each page, Arabic help availability, drawer geometry, animation reversal, Escape, Tab and pointer input. The release test starts the actual application, opens the drawer and exits. PPM frames show the pixel renderer at 2x. They omit desktop composition, LCD shading and the native Arabic text layer.
+- File checks create two throwaway files and verify that a 30-day threshold preserves the recent one.
+- Quick diagnostics attempt 19 tasks. The full set adds DISM, SFC and an online disk scan. Servicing checks can take several minutes. A completed run can include findings, unavailable hardware, warnings and skips. Read the task-level results.
+- Service tests explicitly restart or start Windows Audio, Spooler and FontCache and flush DNS in the guest. Review each individual result. Only run them in a disposable guest.
+
+## What the tests do not prove
+
+The sandbox test process runs as SYSTEM on a non-interactive desktop. Physical storage counters, ordinary user tokens, Wi-Fi, USB devices, Defender data and desktop shell services can be absent. Offline tests cannot confirm successful downloads, live driver matching, installation or rollback.
+
+Use a separate recoverable Windows 10 and Windows 11 VM with representative user profiles for the remaining cases. Keep a known-good snapshot outside the application. Check these items before a public release.
+
+- Verify scaling, screen readers, long translations, multiple displays and non-English system tools.
+- Confirm installation source selection, restore point behavior, disk checks after reboot and memory diagnostics across restarts.
+- Exercise positive cases for per-user cleanup, Downloads, crash dumps, Store, driver selection and winget. Check cancellation, system shutdown and unavailable packages.
+- Confirm service state restoration, real device health, Wi-Fi and gateway readings, user-specific report permissions and rollback requirements.
+- Check performance against the same machine, disk and task plan. Frame scheduling and fewer redraws alone cannot predict wall-clock scan speed.
+- Arrange independent security review and signing before publishing. No automated test proves absence of security defects.
+
+The app supports manual check selection recall and an entry point to the Windows recovery wizard. Network configuration is logged for review. No saved commands are replayed. This is not a universal rollback system.

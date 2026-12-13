@@ -31,7 +31,7 @@ namespace {
 
 constexpr wchar_t kCurrentVersionKey[] = LR"(SOFTWARE\Microsoft\Windows NT\CurrentVersion)";
 constexpr wchar_t kSessionManagerKey[] = LR"(SYSTEM\CurrentControlSet\Control\Session Manager)";
-constexpr std::wstring_view kUpdateServices[] = {L"wuauserv", L"bits", L"cryptsvc", L"msiserver"};
+constexpr std::wstring_view kUpdateServices[] = {L"wuauserv", L"bits", L"cryptsvc"};
 
 std::wstring ReadRegistryText(const wchar_t* subKey, const wchar_t* value, DWORD type)
 {
@@ -69,6 +69,8 @@ std::optional<InstallImage> FindInstallImage(const std::wstring& edition)
         if ((drives & (1u << letter)) == 0) {
             continue;
         }
+        const std::wstring root = std::wstring(1, static_cast<wchar_t>(L'A' + letter)) + L":\\";
+        if (GetDriveTypeW(root.c_str()) != DRIVE_CDROM) continue;
         const std::wstring sources = std::wstring(1, static_cast<wchar_t>(L'A' + letter)) + LR"(:\sources\)";
         for (const auto& [file, compressed] : {std::pair{L"install.wim", false}, std::pair{L"install.esd", true}}) {
             const std::wstring path = sources + file;
@@ -101,6 +103,7 @@ bool ExportRepairDetails(const std::filesystem::path& destination)
     std::string buffer(64 * 1024, '\0');
     DWORD read = 0;
     while (ReadFile(source.Get(), buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) && read > 0) {
+        if (pending.size() > 1024 * 1024) return false;
         pending.append(buffer.data(), read);
         size_t start = 0;
         for (size_t end = pending.find('\n'); end != std::string::npos; end = pending.find('\n', start)) {
@@ -217,7 +220,7 @@ TaskOutcome CreateRestorePoint(TaskContext& context)
     wcscpy_s(point.szDescription, L"KanonFix before repairs");
 
     STATEMGRSTATUS status{};
-    if (!SRSetRestorePointW(&point, &status)) {
+    if (!SRSetRestorePointW(&point, &status) || status.nStatus != ERROR_SUCCESS || status.llSequenceNumber <= 0) {
         context.Log(std::format(L"System Restore returned status {}", status.nStatus));
         if (status.nStatus == ERROR_SERVICE_DISABLED) {
             context.Log(L"Turn on System Protection: System Properties, System Protection, Configure.");
@@ -237,7 +240,7 @@ TaskOutcome CreateRestorePoint(TaskContext& context)
 
 TaskOutcome RepairComponentStore(TaskContext& context)
 {
-    {
+    if (context.IsOnline()) {
         const ComponentStore store;
         if (store.IsOpen()) {
             context.SetDetail("WINDOWS UPDATE");
@@ -260,6 +263,10 @@ TaskOutcome RepairComponentStore(TaskContext& context)
         return TaskOutcome::Failed("NEED ISO");
     }
 
+    const auto question = L"Use this mounted Windows image? Only approve installation media you trust.\n" + image->path;
+    if (MessageBoxW(nullptr, question.c_str(), L"KanonFix - Confirm source",
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND) != IDYES || context.IsCancelled())
+        return TaskOutcome::Skipped("NO SOURCE");
     context.SetDetail("ISO SOURCE");
     context.SetProgress(0);
     const std::wstring source = std::format(L"{}:{}:{}", image->compressed ? L"esd" : L"wim", image->path, image->index);
@@ -350,6 +357,7 @@ TaskOutcome RebuildIconCache(TaskContext& context)
 {
     context.SetDetail("CLOSING EXPLORER");
     const UniqueHandle userToken = UnelevatedUserToken();
+    if (!userToken) return TaskOutcome::Skipped("NO USER");
     context.Log(std::format(L"Closed {} Explorer process(es)", CloseExplorer()));
     context.SetProgress(40);
 

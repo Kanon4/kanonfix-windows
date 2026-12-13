@@ -3,6 +3,15 @@
 #include "core/Task.h"
 
 namespace kf::tasks {
+TaskOutcome PatchHistory(TaskContext& context);
+TaskOutcome ShellHealth(TaskContext& context);
+
+TaskOutcome Downloads(TaskContext& context);
+TaskOutcome Dumps(TaskContext& context);
+TaskOutcome PowerPlan(TaskContext& context);
+TaskOutcome Protection(TaskContext& context);
+TaskOutcome BootState(TaskContext& context);
+
 TaskOutcome AudioFix(TaskContext& context);
 TaskOutcome PrintFix(TaskContext& context);
 TaskOutcome SearchFix(TaskContext& context);

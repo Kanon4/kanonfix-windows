@@ -1,4 +1,5 @@
 #include "platform/Process.h"
+#include "platform/Paths.h"
 
 #include "platform/Handle.h"
 
@@ -178,8 +179,9 @@ ProcessResult RunProcess(std::wstring commandLine, const ProcessOptions& options
     startup.hStdError = outputWrite.Get();
 
     PROCESS_INFORMATION info{};
+    const auto working = paths::SystemDirectory();
     if (!CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
-                        nullptr, nullptr, &startup, &info)) {
+                        nullptr, working.c_str(), &startup, &info)) {
         result.exitCode = GetLastError();
         return result;
     }
