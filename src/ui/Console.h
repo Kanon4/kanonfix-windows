@@ -22,6 +22,8 @@ public:
     Console(std::span<const TaskDefinition> catalog, TaskRunner& runner, Connectivity& connectivity);
 
     void Update(double now);
+    void ShowGuide() { expanded_ = true; tab_ = 4; offset_ = 0; tooltip_.Dismiss(); }
+    [[nodiscard]] bool GuideOpen() const { return expanded_ && tab_ == 4; }
     void ToggleDrawer() { expanded_ = !expanded_; tooltip_.Dismiss(); }
     void ScrollDrawer(int delta);
     [[nodiscard]] bool Animating() const { return expanded_ ? drawer_ < 1 : drawer_ > 0; }
@@ -41,7 +43,7 @@ public:
     void ClearSelection() noexcept;
 
     [[nodiscard]] bool IsBusy() const noexcept { return snapshot_.running; }
-    [[nodiscard]] std::optional<OverlayText> ArabicText(double now) const { return popup_.ArabicText(now); }
+    [[nodiscard]] std::optional<OverlayText> ArabicText(double now) const;
     [[nodiscard]] std::optional<Rect> TooltipBounds(double now) const;
 
 private:

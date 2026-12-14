@@ -39,9 +39,14 @@ constexpr TaskDefinition kTasks[] = {
      .run = tasks::ReviewDrivers},
     {.info = {.label = "BSOD", .page = TaskPage::Scan, .icon = TaskIcon::Skull, .tint = TaskTint::Bone,
               .routine = true,
-              .helpEnglish = "Reads blue screen records from the last 90 days and names the cause.",
-              .helpArabic = L"بيقرا سجلات الشاشات الزرقا في آخر 90 يوم ويقول سببها."},
+              .helpEnglish = "Reviews 90 days of stop codes. Open GUIDE for causes and next steps.",
+              .helpArabic = L"بيراجع أكواد الشاشة الزرقاء لآخر 90 يوم. راجع الدليل لمعنى التحذير والخطوة المقترحة."},
      .run = tasks::ReviewCrashes},
+    {.info = {.label = "SHUTDOWN", .page = TaskPage::Scan, .icon = TaskIcon::Gear, .tint = TaskTint::Wood,
+              .routine = true,
+              .helpEnglish = "Unclean restarts in 30 days without a known stop code. Check GUIDE for advice.",
+              .helpArabic = L"إعادة تشغيل مفاجئة خلال 30 يوم بدون كود توقف معروف. راجع الدليل للنصيحة."},
+     .run = tasks::ReviewShutdowns},
 
 
     {.info = {.label = "PERF", .page = TaskPage::Diagnose, .icon = TaskIcon::Chip, .tint = TaskTint::Chip,

@@ -29,6 +29,7 @@ struct RunSnapshot {
     std::string detail;
     std::string advice;
     std::vector<std::string> findings;
+    std::vector<Guide> guides;
     std::vector<std::uint64_t> durationMs;
     std::uint64_t elapsedMs = 0;
     std::vector<TaskStatus> statuses;
@@ -76,7 +77,7 @@ private:
     std::span<const TaskDefinition> catalog_;
     Connectivity& connectivity_;
     UniqueHandle cancelEvent_;
-    std::atomic<bool> autoRepair_{false};
+    std::atomic<bool> autoRepair_{true};
 
     mutable std::mutex mutex_;
     RunSnapshot state_;

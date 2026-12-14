@@ -42,6 +42,22 @@ std::wstring FormatEventMessage(EVT_HANDLE publisher, EVT_HANDLE event)
     return message;
 }
 
+// The first event field is the numeric bug check for Kernel-Power 41,
+ // or the stop code and parameters for WER 1001, independent of UI language.
+std::wstring FirstValue(EVT_HANDLE context, EVT_HANDLE event)
+{
+    DWORD used = 0, count = 0;
+    if (!context) return {};
+    EvtRender(context, event, EvtRenderEventValues, 0, nullptr, &used, &count);
+    if (!used || used > 1024 * 1024) return {};
+    auto fields = std::make_unique<EVT_VARIANT[]>(used / sizeof(EVT_VARIANT) + 1);
+    if (!EvtRender(context, event, EvtRenderEventValues, used, fields.get(), &used, &count) || !count) return {};
+    const auto& v = fields[0];
+    if (v.Type == EvtVarTypeUInt32) return std::to_wstring(v.UInt32Val);
+    if (v.Type == EvtVarTypeString && v.StringVal) return v.StringVal;
+    return {};
+}
+
 class PublisherCache {
 public:
     EVT_HANDLE Get(const std::wstring& provider)
@@ -89,6 +105,7 @@ std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstr
         throw std::runtime_error("Event log unavailable");
     }
 
+    const EvtHandle data(EvtCreateRenderContext(0, nullptr, EvtRenderContextUser));
     PublisherCache publishers;
     EVT_HANDLE batch[16]{};
     DWORD returned = 0;
@@ -104,6 +121,7 @@ std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstr
             const EvtHandle event(batch[index]);
             EventEntry entry;
             if (entries.size() < maximum && ReadSystemValues(context.get(), event.get(), entry)) {
+                if (entry.id == 1001 || entry.id == 41) entry.firstValue = FirstValue(data.get(), event.get());
                 entry.message = FormatEventMessage(publishers.Get(entry.provider), event.get());
                 entries.push_back(std::move(entry));
             } else if (entries.size() < maximum) {

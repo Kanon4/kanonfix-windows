@@ -215,6 +215,18 @@ bool WriteReports(const std::filesystem::path& log, const RunSnapshot& run, std:
         first = false;
         json += Json(line);
     }
+    json += "],\"guides\":[";
+    first = true;
+    for (const auto& guide : run.guides) {
+        const auto ar = text::Narrow(guide.arabic);
+        auto heading = guide.title + "  " + guide.detail;
+        txt += "\r\n" + heading + "\r\n" + guide.english + "\r\n" + ar + "\r\n";
+        html += "<h3>" + Html(heading) + "</h3><div>" + Html(guide.english) +
+                "</div><p dir=rtl lang=ar>" + Html(ar) + "</p>";
+        if (!first) json += ',';
+        first = false;
+        json += std::format(R"({{"title":{},"detail":{},"en":{},"ar":{}}})", Json(guide.title), Json(guide.detail), Json(guide.english), Json(ar));
+    }
     return Save(log, L".txt", txt) && Save(log, L".json", json + "]}") && Save(log, L".html", html);
 }
 }

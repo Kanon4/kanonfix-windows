@@ -168,6 +168,12 @@
     <ClInclude Include="src\tasks\Tasks.h">
       <Filter>tasks</Filter>
     </ClInclude>
+    <ClInclude Include="src\tasks\Guidance.h">
+      <Filter>tasks</Filter>
+    </ClInclude>
+    <None Include="src\tasks\BugCodes.inc">
+      <Filter>tasks</Filter>
+    </None>
     <ClInclude Include="src\tasks\ToolSupport.h">
       <Filter>tasks</Filter>
     </ClInclude>

@@ -355,6 +355,10 @@ void MainWindow::OnKey(WPARAM key)
 {
     Control control = Control::None;
     switch (key) {
+    case VK_F2:
+        console_.ShowGuide();
+        Frame();
+        return;
     case VK_TAB:
         console_.ToggleDrawer();
         Frame();
@@ -363,9 +367,11 @@ void MainWindow::OnKey(WPARAM key)
         console_.ScrollDrawer(-256);
         return;
     case VK_UP:
+        if (console_.GuideOpen()) { console_.ScrollDrawer(-1); return; }
         control = Control::Up;
         break;
     case VK_DOWN:
+        if (console_.GuideOpen()) { console_.ScrollDrawer(1); return; }
         control = Control::Down;
         break;
     case VK_LEFT:
@@ -415,7 +421,7 @@ void MainWindow::ShowMenu(POINT screen)
     AppendMenuW(menu, MF_STRING | idleOnly, kRecovery, L"Open Windows System Restore...");
     AppendMenuW(menu, MF_STRING | idleOnly, kRoutine, L"Scan only (disable auto-repair)");
     AppendMenuW(menu, MF_STRING | idleOnly, kClearTicks, L"Untick everything");
-    AppendMenuW(menu, MF_STRING | idleOnly | (runner_.AutoRepair() ? MF_CHECKED : 0), kAutoRepair, L"Auto-repair what scans find");
+    AppendMenuW(menu, MF_STRING | idleOnly | (runner_.AutoRepair() ? MF_CHECKED : 0), kAutoRepair, L"Auto-repair Windows files (DISM / SFC)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (topmost_ ? MF_CHECKED : 0), kAlwaysOnTop, L"Always on top");
     AppendMenuW(menu, MF_STRING, kMinimize, L"Minimize");

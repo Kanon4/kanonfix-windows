@@ -55,7 +55,7 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw 'Report copy failed' }
             }
             $report = Get-Content -LiteralPath (Join-Path $resultDir "$mode-report.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-            $expected = if ($mode -eq 'quick') { 19 } else { 22 }
+            $expected = if ($mode -eq 'quick') { 20 } else { 23 }
             if ($report.tasks.Count -ne $expected -or ($report.tasks | Where-Object automatic)) {
                 throw 'Unexpected scan plan'
             }

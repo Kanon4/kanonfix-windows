@@ -15,13 +15,19 @@
 
 ## Overview
 
-KanonFix 2.0 is a portable Windows maintenance console. It has 49 tasks, seven pages and English and Arabic help for every row. The compact case stays the same size until you click the lower arrow or press **Tab**.
+KanonFix 2.1 is a portable Windows maintenance console. It has 50 tasks, seven pages and English and Arabic help for every row. The compact case stays the same size until you click the lower arrow or press **Tab**.
 
-The seven SCAN checks are selected at launch. Auto-repair is off. Windows may correct an error online during its native disk scan. Cleanup, restarts, driver updates and scheduled volume repair are never added to the default scan. Select only the tasks you need.
+Eight SCAN checks are selected at launch. Automatic system file repair is on by default. Review the initial confirmation before starting. Right-click and choose Scan only to disable automatic repair for the session. Use stable power during repairs. Windows may correct an error online during its native disk scan. Cleanup, restarts, driver updates and scheduled volume repair are never added to the default scan. Select only the tasks you need.
 
 <p align="center"><img src="docs/images/drawer.png" alt="KanonFix system readings on the sliding display" width="672"></p>
 
-The VITALS panel samples CPU, memory load and used space on the Windows volume. PLAN previews selections. RESULT shows the status of each requested operation. DETAIL shows supporting readings. Scroll with the wheel or the chevrons. Esc closes help first and then the drawer.
+The VITALS panel samples CPU, memory load and used space on the Windows volume. PLAN previews selections. RESULT shows the status of each requested operation. DETAIL shows supporting readings. GUIDE opens after a warning or failure. Press F2 to reopen it. Use the arrows or wheel to switch between English and Arabic guidance cards. Scroll with the wheel or the chevrons. Esc closes help first and then the drawer.
+
+## Understanding a warning
+
+BSOD reads WER 1001. SHUTDOWN reads Kernel-Power 41 separately and excludes entries with a known nonzero bug check. Event 41 records a restart following an unclean shutdown. Its timestamp can differ from the actual interruption. A zero code does not prove a power outage. Neither history check queues a repair. Only repairable DISM and SFC findings request automatic work. The queue runs after the checks, subject to storage, restart, restore and component health gates.
+
+The offline dictionary contains 552 unique identifiers, including live dump values, from Windows SDK 10.0.26100, [Microsoft win32metadata](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/bugcodes.h) and [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-code-reference2). Current SDK names take precedence when historical references differ. Unrecognized numeric codes are retained. Some codes share category guidance. Advice indicates what to check, without assigning blame to a component. See [0x1CA](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-0x1ca--synthetic-watchdog-timeout) and [Event 41](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart).
 
 ## Download
 
@@ -37,7 +43,7 @@ Get-FileHash .\KanonFix.exe -Algorithm SHA256
 
 | Page | Tasks |
 |---|---|
-| SCAN | DISM component store check, SFC verify, online disk scan, SMART drive health, disk errors in the event log, driver problems, blue screen history |
+| SCAN | DISM component store check, SFC verify, online disk scan, SMART drive health, disk errors in the event log, driver problems, blue screen history (90 days), unexpected restarts without a known stop code (30 days) |
 | CHECK | Top CPU, memory and I/O users, startup programs, volumes and TRIM, temp size, connection settings, IPv4 gateway echo, update errors |
 | INSPECT | Downloads, minidumps, power plan, Defender health, restart indicators, hotfix history and shell response |
 | TOOLS | Windows Audio, print spooler, Search, Bluetooth and font service recovery, Store cache reset, USB status |
@@ -47,13 +53,13 @@ Get-FileHash .\KanonFix.exe -Algorithm SHA256
 
 Online-only tasks lock while offline. DISM can use trusted mounted installation media with confirmation. Restart badges mark changes that may require a reboot. **DISK FIX** targets the Windows volume only. Driver updates require individual approval. **APP UPD** can update multiple applications and accept license agreements. Review the confirmation before continuing.
 
-The optional automatic plan can add a restore point, DISM and SFC. Failed restore requests block dependent changes. A critical SMART result pauses heavy work. A warning or missing storage telemetry blocks automatic repairs. Manual selections need separate attention. Choose RESTORE explicitly to gate a manual repair on a restore point. Back up personal data separately. Windows System Restore cannot undo every change.
+The default automatic plan can add a restore point, DISM and SFC. Failed restore requests block dependent changes. A critical SMART result pauses heavy work. A warning or missing storage telemetry blocks automatic repairs. Manual selections need separate attention. Choose RESTORE explicitly to gate a manual repair on a restore point. Back up personal data separately. Windows System Restore cannot undo every change.
 
 FILES scans regular files directly inside Downloads. It groups equal sizes and compares SHA-256 digests, with a 4,096-entry and 1 GiB read limit. It never deletes matches. TMP SIZE counts recent and locked files and is not a guarantee of recoverable space. DUMPS reads supported MDMP exception records. BSOD summarizes kernel event codes. Neither identifies a guilty driver with certainty.
 
 <p align="center">
-  <img src="docs/images/results.png" alt="Scan results in Windows Sandbox" width="49%">
-  <img src="docs/images/details.png" alt="Resource readings in Windows Sandbox" width="49%">
+  <img src="docs/images/guide-stop.png" alt="Example stop guidance" width="49%">
+  <img src="docs/images/guide-shutdown.png" alt="Example shutdown guidance" width="49%">
 </p>
 
 ## Controls

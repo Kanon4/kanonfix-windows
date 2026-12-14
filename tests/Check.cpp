@@ -1,4 +1,5 @@
 #include "core/TaskCatalog.h"
+#include "tasks/Guidance.h"
 #include "core/TaskRunner.h"
 #include "core/Connectivity.h"
 #include "platform/Com.h"
@@ -45,6 +46,23 @@ void Capture(const ui::Canvas &canvas, const char *name, int height = ui::layout
         }
 }
 
+namespace kf::ui {
+struct FrameCheck {
+    static void Save(MainWindow& window, const char* name) {
+        window.Frame();
+        const auto width = window.art_.Width() * window.scale_;
+        const auto height = window.art_.Height() * window.scale_;
+        std::ofstream image(name,std::ios::binary);
+        image << "P6\n" << width << " " << height << "\n255\n";
+        for (int i=0; i<width*height; ++i) {
+            auto pixel=window.bits_[i];
+            if (!(pixel>>24)) pixel=0x101318;
+            image.put(static_cast<char>(pixel>>16)).put(static_cast<char>(pixel>>8)).put(static_cast<char>(pixel));
+        }
+    }
+};
+}
+
 int main(int argc, char **argv) {
     const ComApartment com(COINIT_APARTMENTTHREADED);
     Connectivity net;
@@ -55,9 +73,22 @@ int main(int argc, char **argv) {
         {{.label = "DISM FIX", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Ok("MOCK"); }},
         {{.label = "SFC FIX", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Ok("MOCK"); }},
         {{.label = "SMART"}, [](TaskContext &) { return TaskOutcome::Failed("BACKUP NOW"); }}};
+    unsigned last = 0;
+    for (auto [code,name] : guide::codes) {
+        auto g = guide::Crash(code);
+        if (code<=last || name.empty() || name!=g.detail || g.arabic.empty() || g.english.empty()) return 66;
+        last=code;
+    }
+    Check(std::size(guide::codes)>=552,"stop code dictionary and bilingual coverage");
+    Check(guide::Name(0x1ca)=="SYNTHETIC_WATCHDOG_TIMEOUT" &&
+          guide::Parse(L"0x000001ca (0x123, 0x456)")==0x1ca && guide::Parse(L"458",true)==0x1ca &&
+          guide::Parse(L"0",true)==0 && !guide::Parse(L"0xFFFF00001") &&
+          guide::Crash(0xf0abcdef).title.find("F0ABCDEF")!=std::string::npos,"hex, decimal and unknown fallback");
     TaskRunner mock(fake, net);
     Check(!mock.Start({}) && !mock.Start({99}), "invalid selection");
-    Check(!mock.AutoRepair() && mock.Start({0, 0}), "safe default");
+    Check(mock.AutoRepair(),"auto repair on by default");
+    mock.SetAutoRepair(false);
+    Check(mock.Start({0, 0}),"explicit scan only");
     auto r = Wait(mock);
     Check(r.total == 1 && r.repairsAdded == 0, "deduplication and scan only");
     mock.SetAutoRepair(true);
@@ -93,6 +124,30 @@ int main(int argc, char **argv) {
     mock.Cancel();
     r=Wait(mock);
     Check(r.skipped==2 && !r.failures,"cancel stops pending tasks");
+    {
+        static int stage = 0;
+        TaskDefinition flow[] = {
+            {{.label="DISM CHK", .repairs={"DISM FIX"}},[](TaskContext&) {
+                if (stage==0) { ++stage; return TaskOutcome::Warning("REPAIRABLE").WithRepair(); }
+                return stage++==4 ? TaskOutcome::Ok("HEALTHY") : TaskOutcome::Failed("ORDER");
+            }},
+            {{.label="SHUTDOWN"},[](TaskContext& c) {
+                c.Explain(guide::Shutdown(7));
+                return stage++==1 ? TaskOutcome::Warning("7 UNCLEAN 30D") : TaskOutcome::Failed("ORDER");
+            }},
+            {{.label="RESTORE",.page=TaskPage::Fix},[](TaskContext&) {
+                return stage++==2 ? TaskOutcome::Ok("POINT READY") : TaskOutcome::Failed("ORDER");
+            }},
+            {{.label="DISM FIX",.page=TaskPage::Fix},[](TaskContext&) {
+                return stage++==3 ? TaskOutcome::Ok("REPAIRED") : TaskOutcome::Failed("ORDER");
+            }}
+        };
+        TaskRunner automatic(flow,net);
+        automatic.Start({0,1});
+        auto result=Wait(automatic);
+        Check(stage==5 && result.failures==0 && result.repairsAdded==2 && result.summaries[3]=="VERIFIED",
+              "automatic flow: finish scans, restore, repair, verify despite past outages");
+    }
     auto tasks = TaskCatalog();
     std::set<std::string_view> labels;
     std::vector<size_t> selection;
@@ -112,10 +167,11 @@ int main(int argc, char **argv) {
         const auto rows=std::ranges::count_if(tasks,[&](const auto& task) {
             return static_cast<int>(task.info.page)==page && task.info.label.size()<=8;
         });
-        Check(rows==7,"seven visible rows");
+        Check(rows==(page==0 ? 8 : 7),"all rows present");
     }
     std::cout << "catalog " << tasks.size() << std::endl;
     TaskRunner runner(tasks, net);
+    runner.SetAutoRepair(false); // Never repair the guest during diagnostic tests.
     if (argc != 2)
         return 0;
     std::string mode = argv[1];
@@ -185,6 +241,39 @@ int main(int argc, char **argv) {
         Check(WaitForSingleObject(process.Get(), 10000) == WAIT_OBJECT_0, "release closes");
     }
     if (mode == "--ui") {
+        {
+            auto simulated = std::vector<TaskDefinition>(tasks.begin(),tasks.end());
+            simulated[6].run=[](TaskContext& c){
+                c.Explain(guide::Crash(0x1ca));
+                return TaskOutcome::Warning("1 BSOD 90D");
+            };
+            simulated[7].run=[](TaskContext& c){
+                c.Explain(guide::Shutdown(7));
+                return TaskOutcome::Warning("7 UNCLEAN 30D");
+            };
+            TaskRunner history(simulated, net);
+            ui::Console screen(simulated, history, net);
+            screen.Update(1);
+            Check(screen.HitTest({218,110}).task==7,"shutdown hit area");
+            history.Start({6,7});
+            const auto result=Wait(history);
+            Check(result.warnings==2 && result.guides.size()==2 && !result.repairsAdded && result.reportsReady,
+                  "two independent warnings, no automatic changes");
+            std::cout<<"guide report "<<history.LastLogPath().string()<<std::endl;
+            screen.Update(2);
+            screen.Update(3);
+            Check(screen.GuideOpen() && screen.ArabicText(3).has_value(),"guide opens with Arabic");
+            ui::Canvas guideCanvas(ui::layout::kCanvasWidth,ui::layout::kCanvasHeight);
+            screen.Render(guideCanvas,3);
+            ui::MainWindow guideWindow(GetModuleHandleW(nullptr),screen,history);
+            ui::FrameCheck::Save(guideWindow,"crash.ppm");
+            screen.ScrollDrawer(1);
+            Check(screen.ArabicText(3)->text==result.guides[1].arabic,"next guide");
+            screen.Render(guideCanvas,3);
+            ui::FrameCheck::Save(guideWindow,"shutdown.ppm");
+        }
+        runner.SetAutoRepair(true);
+
         ui::Console view(tasks, runner, net);
         ui::Canvas canvas(ui::layout::kCanvasWidth, ui::layout::kCanvasHeight);
         view.Update(1);
@@ -192,7 +281,7 @@ int main(int argc, char **argv) {
         Capture(canvas, "closed.ppm", 156);
         double time=1;
         for(int page=0;page<kPageCount;++page) {
-            for(int row=0;row<7;++row) {
+            for(int row=0;row<(page==0 ? 8 : 7);++row) {
                 view.Press(ui::Control::ButtonB,time);
                 view.Render(canvas,time+2);
                 auto overlay=view.ArabicText(time+2);
@@ -202,7 +291,7 @@ int main(int argc, char **argv) {
             }
             view.Press(ui::Control::Right,time);
         }
-        Check(!runner.Snapshot().running,"49 help panels without starting a task");
+        Check(!runner.Snapshot().running,"50 help panels without starting a task");
         Check(view.DrawerHit({168, 138}) && !view.DrawerHit({168, 180}), "closed hit area");
         view.DrawerClick({168, 138});
         view.Update(1.21);
@@ -263,10 +352,10 @@ int main(int argc, char **argv) {
             summary.Update(1);
             summary.ToggleDrawer();
             summary.Update(2);
-            summary.DrawerClick({195,159});
+            summary.DrawerClick({170,159});
             summary.Render(image,2);
             Capture(image,"results.ppm");
-            summary.DrawerClick({245,159});
+            summary.DrawerClick({210,159});
             summary.Render(image,2);
             Capture(image,"details.ppm");
         }

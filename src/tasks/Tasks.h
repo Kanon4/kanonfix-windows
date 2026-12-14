@@ -36,6 +36,7 @@ TaskOutcome ReadDriveHealth(TaskContext& context);
 TaskOutcome ReviewDiskEvents(TaskContext& context);
 TaskOutcome ReviewDrivers(TaskContext& context);
 TaskOutcome ReviewCrashes(TaskContext& context);
+TaskOutcome ReviewShutdowns(TaskContext& context);
 
 TaskOutcome CreateRestorePoint(TaskContext& context);
 TaskOutcome RepairComponentStore(TaskContext& context);

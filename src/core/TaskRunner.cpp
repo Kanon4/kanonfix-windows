@@ -1,4 +1,5 @@
 #include "core/TaskRunner.h"
+#include "tasks/Guidance.h"
 
 #include "core/Connectivity.h"
 #include "app/Version.h"
@@ -45,6 +46,14 @@ public:
         const std::scoped_lock lock(runner_.mutex_);
         ++runner_.revision_;
         runner_.state_.detail = std::move(upper);
+    }
+
+    void Explain(Guide guide) override
+    {
+        Log(text::Widen(guide.title + " " + guide.detail + " " + guide.english) + L" / " + guide.arabic);
+        const std::scoped_lock lock(runner_.mutex_);
+        runner_.state_.guides.push_back(std::move(guide));
+        ++runner_.revision_;
     }
 
     void Finding(std::wstring_view message) override
@@ -180,7 +189,7 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     bool protectedRun = false;
     bool driveWarning = false;
     bool diskEvents = false;
-    bool crashes = false;
+    bool crashes = false, shutdowns = false;
     bool componentBlocked = false;
     bool rebootPending = false;
     // Only independent, read-only queries run alongside servicing. Join before any changes.
@@ -245,6 +254,10 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
             driveWarning = outcome.status != TaskStatus::Ok;
         }
         if (label == "EVENTS") diskEvents = outcome.status != TaskStatus::Ok;
+        if ((outcome.status == TaskStatus::Warning && label != "BSOD" && label != "SHUTDOWN") ||
+            outcome.status == TaskStatus::Failed || (automatic && outcome.status == TaskStatus::Skipped))
+            context.Explain(guide::Other(label, outcome));
+        if (label == "SHUTDOWN") shutdowns = outcome.status == TaskStatus::Warning;
         if (label == "BSOD") crashes = outcome.status == TaskStatus::Warning;
         if (label == "DISM CHK") componentBlocked = outcome.status == TaskStatus::Failed;
         if (label == "SFC CHK" || label == "REBOOT") rebootPending |= outcome.restartRequired;
@@ -276,6 +289,8 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
         }
     }
 
+    // Join read-only workers even after cancellation before publishing a completed snapshot.
+    queries.clear();
     log.Write(L"Run finished");
     std::unique_lock lock(mutex_);
     ++revision_;
@@ -285,7 +300,9 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     else if (driveWarning || diskEvents) state_.advice = "REVIEW DRIVE HEALTH AND LOG";
     else if (rebootPending || state_.restartRequired) state_.advice = "RESTART THEN SCAN AGAIN";
     else if (componentBlocked) state_.advice = "CHECK DISM LOG BEFORE REPAIRS";
-    else if (crashes) state_.advice = "REVIEW STOP CODES IN LOG";
+    else if (crashes && shutdowns) state_.advice = "BSOD AND SHUTDOWNS - SEE GUIDE";
+    else if (shutdowns) state_.advice = "UNEXPECTED SHUTDOWN - SEE GUIDE";
+    else if (crashes) state_.advice = "STOP CODE - SEE GUIDE";
     else if (state_.failures || state_.warnings || state_.skipped) state_.advice = "REVIEW TASK RESULTS AND LOG";
     else state_.advice = "SELECTED CHECKS COMPLETE";
     const auto completed = state_;

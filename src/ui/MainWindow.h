@@ -24,6 +24,7 @@ public:
     int Run();
 
 private:
+    friend struct FrameCheck;
     static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT Handle(UINT message, WPARAM wParam, LPARAM lParam);
 

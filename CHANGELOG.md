@@ -4,6 +4,13 @@ All notable changes to KanonFix are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in `src/app/Version.h`; it is stamped into the executable's file properties and shown in the right-click menu and at the top of every run log.
 
+## [2.1.0] - 2026-12-14
+
+- Separate 90-day BSOD history from 30-day unclean restart history. Read the structured event fields and retain unknown codes.
+- Add an offline 552-entry stop/live dump dictionary and bilingual GUIDE cards, also exported to HTML, text and JSON.
+- Enable automatic DISM and SFC repair by default after review. Keep history informational, maintain the restore and storage gates and retain explicit scan-only mode.
+- Use a new selection key for the expanded catalog to avoid replaying a previous version's checkbox positions.
+
 ## [2.0.0] - 2026-12-13
 
 Local development milestones for the 2.0 branch follow. They are not separate published releases.

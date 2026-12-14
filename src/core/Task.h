@@ -30,12 +30,18 @@ struct TaskOutcome {
     [[nodiscard]] static TaskOutcome Cancelled();
 };
 
+struct Guide {
+    std::string title, detail, english;
+    std::wstring arabic;
+};
+
 class TaskContext {
 public:
     virtual ~TaskContext() = default;
 
     virtual void SetProgress(int percent) = 0;
     virtual void SetDetail(std::string_view detail) = 0;
+    virtual void Explain(Guide) {}
     virtual void Finding(std::wstring_view message) { Log(message); }
     virtual bool FlushLog() { return true; }
     virtual void Log(std::wstring_view message) = 0;

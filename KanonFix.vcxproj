@@ -147,6 +147,8 @@
     <ClInclude Include="src\platform\UserSession.h" />
     <ClInclude Include="src\platform\Wmi.h" />
     <ClInclude Include="src\tasks\Tasks.h" />
+    <ClInclude Include="src\tasks\Guidance.h" />
+    <None Include="src\tasks\BugCodes.inc" />
     <ClInclude Include="src\tasks\ToolSupport.h" />
     <ClInclude Include="src\ui\Canvas.h" />
     <ClInclude Include="src\ui\Color.h" />

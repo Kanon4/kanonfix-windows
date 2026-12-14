@@ -1,4 +1,5 @@
 #include "tasks/Tasks.h"
+#include "tasks/Guidance.h"
 
 #include "platform/ComponentStore.h"
 #include "platform/EventLog.h"
@@ -174,56 +175,6 @@ std::wstring DeviceName(HDEVINFO devices, SP_DEVINFO_DATA& device)
         }
     }
     return L"Unknown device";
-}
-
-std::wstring_view BugCheckName(unsigned long code)
-{
-    switch (code) {
-    case 0x0A:
-        return L"IRQL_NOT_LESS_OR_EQUAL";
-    case 0x1A:
-        return L"MEMORY_MANAGEMENT";
-    case 0x1E:
-        return L"KMODE_EXCEPTION_NOT_HANDLED";
-    case 0x3B:
-        return L"SYSTEM_SERVICE_EXCEPTION";
-    case 0x50:
-        return L"PAGE_FAULT_IN_NONPAGED_AREA";
-    case 0x7E:
-        return L"SYSTEM_THREAD_EXCEPTION_NOT_HANDLED";
-    case 0x9F:
-        return L"DRIVER_POWER_STATE_FAILURE";
-    case 0xC2:
-        return L"BAD_POOL_CALLER";
-    case 0xD1:
-        return L"DRIVER_IRQL_NOT_LESS_OR_EQUAL";
-    case 0xEF:
-        return L"CRITICAL_PROCESS_DIED";
-    case 0x116:
-        return L"VIDEO_TDR_FAILURE";
-    case 0x124:
-        return L"WHEA_UNCORRECTABLE_ERROR";
-    case 0x133:
-        return L"DPC_WATCHDOG_VIOLATION";
-    case 0x139:
-        return L"KERNEL_SECURITY_CHECK_FAILURE";
-    case 0x19:
-        return L"BAD_POOL_HEADER";
-    default:
-        return L"UNLISTED_BUGCHECK";
-    }
-}
-
-std::optional<unsigned long> BugCheckCode(std::wstring_view message)
-{
-    const size_t at = message.find(L"0x");
-    if (at == std::wstring_view::npos) {
-        return std::nullopt;
-    }
-    const std::wstring digits(message.substr(at + 2, 16));
-    wchar_t* end = nullptr;
-    const unsigned long code = std::wcstoul(digits.c_str(), &end, 16);
-    return end != digits.c_str() ? std::optional<unsigned long>(code) : std::nullopt;
 }
 
 std::size_t CountRecentMinidumps()
@@ -431,34 +382,39 @@ TaskOutcome ReviewCrashes(TaskContext& context)
 {
     context.SetDetail("READING CRASHES");
     const std::vector<EventEntry> crashes = QueryEvents(L"System", kBugCheckQuery, 200);
-    context.SetProgress(50);
-    const std::vector<EventEntry> powerLosses = QueryEvents(L"System", kPowerLossQuery, 200);
-    context.SetProgress(80);
-
-    std::map<unsigned long, std::size_t> causes;
-    for (const EventEntry& crash : crashes) {
-        const auto code = BugCheckCode(crash.message);
-        if (code) {
-            ++causes[*code];
-        }
-        context.Log(std::format(L"{} blue screen: {}", crash.time, code ? BugCheckName(*code) : L"unknown code"));
-    }
-    for (const EventEntry& loss : powerLosses) {
-        context.Log(std::format(L"{} unexpected shutdown", loss.time));
+    std::map<unsigned, unsigned> seen;
+    for (const auto& event : crashes) {
+        auto parsed = guide::Parse(event.firstValue);
+        if (!parsed) parsed = guide::Parse(event.message);
+        const auto code = parsed.value_or(0);
+        auto item = guide::Crash(code);
+        context.Finding(event.time + L" " + text::Widen(item.title + " " + item.detail));
+        if (++seen[code] == 1) context.Explain(std::move(item));
     }
     context.Finding(std::format(L"{} recent minidump file(s)", CountRecentMinidumps()));
-
-    if (!causes.empty()) {
-        const auto top = std::ranges::max_element(causes, {}, &std::pair<const unsigned long, std::size_t>::second);
-        context.Finding(std::format(L"Most frequent code: {} (0x{:X})", BugCheckName(top->first), top->first));
-    }
-    if (!crashes.empty()) {
-        return TaskOutcome::Warning(std::format("{} BSOD 90D", crashes.size()));
-    }
-    if (!powerLosses.empty()) {
-        return TaskOutcome::Warning(std::format("{} POWER LOSS", powerLosses.size()));
-    }
-    return TaskOutcome::Ok("NO CRASHES");
+    if (crashes.empty()) return TaskOutcome::Ok("NO CRASHES");
+    return TaskOutcome::Warning(std::format("{}{} BSOD 90D", crashes.size(), crashes.size()==200 ? "+" : ""));
 }
 
+TaskOutcome ReviewShutdowns(TaskContext& context)
+{
+    context.SetDetail("POWER HISTORY");
+    auto events = QueryEvents(L"System", kPowerLossQuery, 500);
+    unsigned shutdowns = 0;
+    for (const auto& event : events) {
+        const auto code = guide::Parse(event.firstValue, true);
+        // A restart with a known stop code belongs to the crash history.
+        if (code && *code != 0) {
+            context.Log(std::format(L"{} Event 41 with stop code 0x{:08X}", event.time, *code));
+            continue;
+        }
+        ++shutdowns;
+        context.Finding(event.time + (code ? L" UNCLEAN REBOOT" : L" REBOOT / CODE UNKNOWN"));
+    }
+    if (!shutdowns && events.size()<500) return TaskOutcome::Ok("NO SHUTDOWNS");
+    if (shutdowns) context.Explain(guide::Shutdown(shutdowns));
+    else context.Explain({"SHUTDOWN", "LIMIT", "History incomplete. Check older events in Event Viewer.",
+                          L"السجل غير مكتمل. راجع الأحداث الأقدم في عارض الأحداث."});
+    return TaskOutcome::Warning(std::format("{}{} UNCLEAN 30D", shutdowns, events.size()==500 ? "+" : ""));
+}
 }

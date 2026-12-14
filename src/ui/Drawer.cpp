@@ -13,7 +13,7 @@ constexpr int top = 144;
 constexpr int travel = 117;
 constexpr Rect grip{119, 131, 98, 16};
 constexpr Rect panel{46, top, 244, travel};
-constexpr std::array<std::string_view, 4> tabs{"VITALS", "PLAN", "RESULT", "DETAIL"};
+constexpr std::array<std::string_view, 5> tabs{"VITALS", "PLAN", "RESULT", "DETAIL", "GUIDE"};
 using namespace palette;
 void Chevron(Canvas &canvas, int x, int y, bool up, Rgba color) {
     for (int i = -6; i <= 6; ++i) {
@@ -67,17 +67,18 @@ void Console::DrawerClick(Point p) {
     if (drawer_ < 1)
         return;
     if (p.y < 171 && p.x >= 56 && p.x < 280) {
-        tab_ = (p.x - 56) / 56;
+        tab_ = (p.x - 56) / 45;
         offset_ = 0;
     } else if (p.x > 261)
         ScrollDrawer(p.y < 209 ? -1 : 1);
 }
 
 void Console::ScrollDrawer(int direction) {
-    offset_ = std::clamp(offset_ + direction, 0, std::max(0, ItemCount() - 6));
+    offset_ = std::clamp(offset_ + direction, 0, std::max(0, ItemCount() - (tab_==4 ? 1 : 6)));
 }
 
 int Console::ItemCount() const {
+    if (tab_ == 4) return static_cast<int>(snapshot_.guides.size());
     if (tab_ == 1)
         return static_cast<int>(CheckedCount());
     if (tab_ == 2)
@@ -85,6 +86,14 @@ int Console::ItemCount() const {
     if (tab_ == 3)
         return static_cast<int>(snapshot_.findings.size());
     return 0;
+}
+
+std::optional<OverlayText> Console::ArabicText(double now) const
+{
+    if (popup_.IsOpen()) return popup_.ArabicText(now);
+    if (GuideOpen() && drawer_ == 1 && offset_ < ItemCount())
+        return OverlayText{{panel.x + 14, top + 74, 214, 27}, snapshot_.guides[offset_].arabic};
+    return std::nullopt;
 }
 
 void Console::RenderDrawer(Canvas &canvas) const {
@@ -108,11 +117,11 @@ void Console::RenderDrawer(Canvas &canvas) const {
     tray.FillRoundRect({2, -6, 240, 116}, 10, kBody);
     tray.FillRoundRect({6, 4, 232, 103}, 7, kPad);
     tray.FillRect({10, 8, 224, 15}, kInk);
-    for (int i = 0; i < 4; ++i) {
-        auto x = 10 + 56 * i;
+    for (int i = 0; i < 5; ++i) {
+        auto x = 10 + 45 * i;
         if (i == tab_)
-            tray.FillRect({x, 8, 56, 15}, kButton);
-        font::Print(tray, tabs[i], x + (56 - font::TextWidth(tabs[i])) / 2, 12, i == tab_ ? kWhite : kBody);
+            tray.FillRect({x, 8, 44, 15}, kButton);
+        font::Print(tray, tabs[i], x + (44 - font::TextWidth(tabs[i])) / 2, 12, i == tab_ ? kWhite : kBody);
     }
     tray.FillRect({10, 25, 224, 77}, kLcd[3]);
     const auto ink = kLcd[0];
@@ -134,6 +143,31 @@ void Console::RenderDrawer(Canvas &canvas) const {
                     : snapshot_.advice.empty() ? "CHECK YOUR PLAN BEFORE START"
                                                : snapshot_.advice.substr(0, 35),
                     17, 90, ink);
+    } else if (tab_ == 4) {
+        const int count = ItemCount();
+        if (offset_ >= count) {
+            font::Print(tray, snapshot_.running ? "CHECKING..." : "NO ALERTS TO EXPLAIN", 17, 50, ink);
+        } else {
+            const auto& guide = snapshot_.guides[offset_];
+            font::Print(tray, guide.title.substr(0,24), 15, 28, ink);
+            const auto page = std::format("{}/{}",offset_ + 1,count);
+            font::Print(tray, page, 211-font::TextWidth(page), 28, ink);
+            const auto detail = guide.detail.size() > 33 ? guide.detail.substr(0,30) + "..." : guide.detail;
+            font::Print(tray, detail, 15, 37, ink);
+            tray.FillRect({15,46,197,1}, kLcd[2]);
+            std::string text = guide.english;
+            std::ranges::transform(text, text.begin(), [](unsigned char c){ return static_cast<char>(std::toupper(c)); });
+            for (int row = 0; row < 3 && !text.empty(); ++row) {
+                auto split = text.size() <= 33 ? text.size() : text.rfind(' ',33);
+                if (split == std::string::npos) split = 33;
+                font::Print(tray,text.substr(0,split),15,49+row*8,ink);
+                text.erase(0,split);
+                if (text.starts_with(' ')) text.erase(0,1);
+            }
+            Chevron(tray,223,31,true,offset_ ? ink : kLcd[2]);
+            Chevron(tray,223,61,false,offset_+1<count ? ink : kLcd[2]);
+            tray.FillRect({14,73,215,1}, kLcd[2]);
+        }
     } else {
         const auto count = ItemCount();
         const auto skip = std::min(offset_, std::max(0, count - 6));

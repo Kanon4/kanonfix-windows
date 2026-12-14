@@ -23,8 +23,9 @@ constexpr Rgba kSelectedRow = Hex(0x5a5a6e);
 constexpr Rgba kCheckboxFill = Hex(0x1d1d24);
 constexpr Rgba kLabelLocked = Hex(0x7a7a88);
 
-Rect RowRect(int index)
+Rect RowRect(int index, bool compact)
 {
+    if (compact) return {layout::kList.x, 35 + 10 * index, layout::kList.width, 10};
     return {layout::kList.x, layout::kFirstRowTop + index * layout::kRowHeight, layout::kList.width, layout::kRowHeight};
 }
 
@@ -63,9 +64,11 @@ void Console::Update(double now)
     lastUpdate_ = now;
     UpdateDrawer(now, elapsed);
 
+    const bool finished = snapshot_.finished;
     runner_.Refresh(snapshot_, revision_);
+    if (!finished && snapshot_.finished && !snapshot_.guides.empty()) ShowGuide();
     online_ = connectivity_.IsOnline();
-    if (snapshot_.running) {
+    if (snapshot_.running || (!finished && snapshot_.finished)) {
         showResults_ = true;
     }
     lcd_.Advance(elapsed, snapshot_.running);
@@ -105,7 +108,7 @@ Hit Console::HitTest(Point point) const
 
     const auto tasks = PageTasks();
     for (std::size_t row = 0; row < tasks.size(); ++row) {
-        const Rect rect = RowRect(static_cast<int>(row));
+        const Rect rect = RowRect(static_cast<int>(row), tasks.size() == 8);
         if (HelpRect(rect).Contains(point)) {
             return {Control::TaskHelp, tasks[row]};
         }
@@ -230,7 +233,7 @@ void Console::RecallChecks(double now)
     if (snapshot_.running) return;
     ULONGLONG mask{};
     DWORD bytes = sizeof(mask);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\KanonFix", L"ChecksV2", RRF_RT_REG_QWORD, nullptr, &mask, &bytes) != ERROR_SUCCESS) {
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\KanonFix", L"ChecksV21", RRF_RT_REG_QWORD, nullptr, &mask, &bytes) != ERROR_SUCCESS) {
         Flash("NO HISTORY", now);
         return;
     }
@@ -313,22 +316,29 @@ void Console::StartRun(double now)
         return;
     }
     std::wstring plan;
-    bool changes = runner_.AutoRepair();
+    bool changes = false, autoPlan = false;
     for (const auto index : selection) {
         const auto& info = catalog_[index].info;
+        if (runner_.AutoRepair() && !info.repairs.front().empty()) autoPlan = true;
         if (IsCheck(info)) continue;
         changes = true;
         plan += std::wstring(info.label.begin(), info.label.end()) + L"  ";
         plan += std::wstring(info.helpEnglish.begin(), info.helpEnglish.end()) + L"\n";
     }
-    if (runner_.AutoRepair()) plan += L"Auto: RESTORE then DISM / SFC if needed.\n";
+    if (autoPlan) {
+        changes = true;
+        plan += L"Auto-repair ON: scan first, then request a restore point and run DISM / SFC only for current corruption. "
+                L"Old crashes and unexpected shutdowns only generate advice. Use stable power.\n\n"
+                L"الإصلاح التلقائي مفعّل. بعد الفحص، لو فيه تلف حالي في ملفات ويندوز، هنطلب نقطة استعادة قبل الإصلاح. "
+                L"الأعطال القديمة والإغلاق المفاجئ للتنبيه فقط. اتأكد إن الكهرباء مستقرة.\n";
+    }
     if (changes && MessageBoxW(GetActiveWindow(), (plan + L"\nChanges may be permanent. Continue?").c_str(),
                                L"KanonFix - Review changes", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
     ULONGLONG checks = 0;
     for (auto i : selection) if (i < 64 && IsCheck(catalog_[i].info)) checks |= 1ULL << i;
     if (runner_.Start(std::move(selection))) {
         // Persist selection only. Loading is an explicit user action, never a startup command.
-        if (checks) RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\KanonFix", L"ChecksV2", REG_QWORD, &checks, sizeof(checks));
+        if (checks) RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\KanonFix", L"ChecksV21", REG_QWORD, &checks, sizeof(checks));
         offset_ = 0;
         runner_.Refresh(snapshot_, revision_);
         showResults_ = true;
@@ -352,7 +362,7 @@ std::string Console::Verdict() const
         return std::format("{} FAILED", snapshot_.failures);
     }
     if (snapshot_.warnings > 0) {
-        return std::format("{} WARNINGS", snapshot_.warnings);
+        return snapshot_.warnings == 1 ? "1 WARNING" : std::format("{} WARNINGS", snapshot_.warnings);
     }
     if (snapshot_.skipped > 0) {
         return std::format("{} SKIPPED", snapshot_.skipped);
@@ -385,8 +395,10 @@ LcdContent Console::ScreenContent() const
         content.message = Verdict();
         if (snapshot_.restartRequired) {
             content.subMessage = "RESTART PC";
+        } else if (!snapshot_.guides.empty()) {
+            content.subMessage = "GUIDE - F2";
         } else if (snapshot_.repairsAdded > 0) {
-            content.subMessage = std::format("{} AUTO FIXES", snapshot_.repairsAdded);
+            content.subMessage = "CHECK RESULT";
         }
         content.blink = snapshot_.restartRequired;
         return content;
@@ -418,7 +430,7 @@ void Console::RenderList(Canvas& canvas, double now) const
 
     const auto tasks = PageTasks();
     for (std::size_t row = 0; row < tasks.size(); ++row) {
-        RenderRow(canvas, tasks[row], RowRect(static_cast<int>(row)).y, row == cursor_ && !popup_.IsOpen(), now);
+        RenderRow(canvas, tasks[row], RowRect(static_cast<int>(row), tasks.size() == 8).y, row == cursor_ && !popup_.IsOpen(), now);
     }
 }
 
@@ -427,7 +439,7 @@ void Console::RenderRow(Canvas& canvas, std::size_t task, int top, bool selected
     const TaskInfo& info = catalog_[task].info;
     const int left = layout::kList.x;
     if (selected) {
-        canvas.FillRect({left + 1, top, layout::kList.width - 2, layout::kRowHeight}, kSelectedRow);
+        canvas.FillRect({left + 1, top, layout::kList.width - 2, PageTasks().size()==8 ? 10 : layout::kRowHeight}, kSelectedRow);
     }
 
     RenderMarker(canvas, task, {left + layout::kRowCheckbox, top + 2}, now);
@@ -573,7 +585,7 @@ TooltipTarget Console::TaskTooltip(std::size_t task) const
         text += "\nFINISHES AFTER A RESTART";
     }
     if (info.routine) {
-        text += "\nPART OF SCAN ONLY";
+        text += "\nDEFAULT CHECK";
     }
     return {text};
 }
