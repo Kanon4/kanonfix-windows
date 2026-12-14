@@ -190,11 +190,19 @@ std::optional<unsigned> ComponentStore::FindImageIndex(const std::wstring& image
         return std::nullopt;
     }
 
+    SYSTEM_INFO system{};
+    GetNativeSystemInfo(&system);
+    wchar_t buildText[32]{};
+    DWORD bytes = sizeof(buildText);
+    const auto status = RegGetValueW(HKEY_LOCAL_MACHINE, LR"(SOFTWARE\Microsoft\Windows NT\CurrentVersion)",
+                                     L"CurrentBuildNumber", RRF_RT_REG_SZ, nullptr, buildText, &bytes);
+    const auto build = status == ERROR_SUCCESS ? wcstoul(buildText, nullptr, 10) : 0UL;
     const std::wstring wanted(editionId);
     std::optional<unsigned> index;
     for (UINT position = 0; position < count && !index; ++position) {
         const DismImageInfo& image = images[position];
-        if (image.editionId && _wcsicmp(image.editionId, wanted.c_str()) == 0) {
+        if (build && image.build == build && image.architecture == system.wProcessorArchitecture &&
+            !wanted.empty() && image.editionId && _wcsicmp(image.editionId, wanted.c_str()) == 0) {
             index = image.imageIndex;
         }
     }

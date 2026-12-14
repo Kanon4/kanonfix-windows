@@ -392,6 +392,7 @@ void TaskRunner::BeginTask(std::size_t step, std::size_t index)
     state_.current = index;
     state_.percent = 0;
     state_.cleanup = catalog_[index].info.label == "WINSXS";
+    state_.mediaRepair = catalog_[index].info.label == "WU FIX" || catalog_[index].info.label == "DISM FIX";
     state_.taskAt = state_.progressAt = GetTickCount64();
     state_.detail.clear();
     state_.statuses[index] = TaskStatus::Running;

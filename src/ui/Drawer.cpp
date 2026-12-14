@@ -208,10 +208,22 @@ void Console::RenderDrawer(Canvas &canvas) const {
         }
         tray.FillRect({15, 89, 213, 1}, kLcd[2]);
         const auto seconds = snapshot_.Elapsed(GetTickCount64()) / 1000;
-        auto note = tab_ == 1   ? (runner_.AutoRepair() ? "AUTO: RESTORE / DISM / SFC" : "AUTO REPAIR OFF")
-                    : tab_ == 2 ? std::format("{} FAIL / {} WARN / {:02}:{:02}", snapshot_.failures, snapshot_.warnings,
-                                              seconds / 60, seconds % 60)
-                                : "FULL TEXT IN LOG";
+        std::string note = "FULL TEXT IN LOG";
+        if (tab_ == 1) {
+            note = IsRoutineSelection() ? "ROUTINE REPAIR" : "REVIEW BEFORE START";
+            for (size_t i = 0; i < catalog_.size(); ++i) {
+                if (!checked_[i]) continue;
+                if (catalog_[i].info.label == "WU FIX") {
+                    note = "RECOVERY OR MOUNTED ISO";
+                    break;
+                }
+                if (!catalog_[i].info.repairs.front().empty())
+                    note = runner_.AutoRepair() ? "AUTO: RESTORE / DISM / SFC" : "AUTO REPAIR OFF";
+            }
+        } else if (tab_ == 2) {
+            note = std::format("{} FAIL / {} WARN / {:02}:{:02}", snapshot_.failures, snapshot_.warnings,
+                               seconds / 60, seconds % 60);
+        }
         font::Print(tray, note.substr(0, 28), 16, 93, ink);
         const auto pager = std::format("{}/{}", std::min(count, skip + 6), count);
         font::Print(tray, pager, 229 - font::TextWidth(pager), 93, ink);

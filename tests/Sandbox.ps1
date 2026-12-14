@@ -27,7 +27,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot mount read-only input' }
     wsb.exe share --id $vmId -f $resultDir -s C:\KFResults -w
     if ($LASTEXITCODE -ne 0) { throw 'Cannot mount result folder' }
-    $modes = @('ui','release','fixtures','servicing','quick')
+    $modes = @('ui','release','fixtures','servicing','routine','quick')
     if ($ServiceTests) { $modes += 'sandbox-services' }
     if ($FullScan) { $modes += 'scan' }
     if ($CleanupTest) { $modes = @('sandbox-cleanup') + $modes }
@@ -42,6 +42,7 @@ try {
             'ui' { 'PASS pointer closes tray' }
             'release' { 'PASS release closes' }
             'sandbox-cleanup' { 'PASS guest cleanup result recorded' }
+            'routine' { 'PASS missing media or busy guard blocks DISM' }
             'servicing' { 'PASS servicing stop preserves child' }
             'fixtures' { 'PASS age filter preserves recent files' }
             'sandbox-services' { 'PASS services completed' }

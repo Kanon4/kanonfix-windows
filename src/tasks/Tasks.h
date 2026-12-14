@@ -26,6 +26,7 @@ TaskOutcome Volumes(TaskContext& context);
 TaskOutcome SpacePreview(TaskContext& context);
 TaskOutcome LinkCheck(TaskContext& context);
 TaskOutcome Gateway(TaskContext& context);
+TaskOutcome UpdateRepair(TaskContext& context);
 TaskOutcome UpdatesCheck(TaskContext& context);
 
 

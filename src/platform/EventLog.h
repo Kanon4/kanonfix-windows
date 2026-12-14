@@ -13,6 +13,7 @@ struct EventEntry {
     std::wstring time;
     std::wstring message;
     std::wstring firstValue;
+    std::wstring updateId;
 };
 
 [[nodiscard]] std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstring& xpath, std::size_t maximum);

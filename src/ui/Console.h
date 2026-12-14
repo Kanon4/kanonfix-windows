@@ -38,6 +38,8 @@ public:
     void Press(Control control, double now);
     void Escape() noexcept;
     void Hover(Point point, double now);
+    void SelectUpdateRepair();
+    void SelectScan() noexcept;
     void SelectRoutine() noexcept;
     void RecallChecks(double now);
     void ClearSelection() noexcept;

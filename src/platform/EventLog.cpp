@@ -3,6 +3,7 @@
 
 #include <Windows.h>
 #include <winevt.h>
+#include <objbase.h>
 
 #include <format>
 #include <map>
@@ -44,7 +45,7 @@ std::wstring FormatEventMessage(EVT_HANDLE publisher, EVT_HANDLE event)
 
 // The first event field is the numeric bug check for Kernel-Power 41,
 // the Windows Update HRESULT for event 20, or the stop code and parameters for WER 1001.
-std::wstring FirstValue(EVT_HANDLE context, EVT_HANDLE event)
+std::wstring FirstValue(EVT_HANDLE context, EVT_HANDLE event, EventEntry& entry)
 {
     DWORD used = 0, count = 0;
     if (!context) return {};
@@ -52,6 +53,16 @@ std::wstring FirstValue(EVT_HANDLE context, EVT_HANDLE event)
     if (!used || used > 1024 * 1024) return {};
     auto fields = std::make_unique<EVT_VARIANT[]>(used / sizeof(EVT_VARIANT) + 1);
     if (!EvtRender(context, event, EvtRenderEventValues, used, fields.get(), &used, &count) || !count) return {};
+    if (entry.provider == L"Microsoft-Windows-WindowsUpdateClient" && (entry.id == 19 || entry.id == 20)) {
+        const DWORD pos = entry.id == 19 ? 1 : 2;
+        if (count > pos) {
+            const auto& id = fields[pos];
+            if (id.Type == EvtVarTypeGuid && id.GuidVal) {
+                wchar_t buffer[40]{};
+                if (StringFromGUID2(*id.GuidVal, buffer, 40)) entry.updateId = buffer;
+            } else if (id.Type == EvtVarTypeString && id.StringVal) entry.updateId = id.StringVal;
+        }
+    }
     const auto& v = fields[0];
     if (v.Type == EvtVarTypeInt32) return std::to_wstring(static_cast<DWORD>(v.Int32Val));
     if (v.Type == EvtVarTypeUInt32 || v.Type == EvtVarTypeHexInt32) return std::to_wstring(v.UInt32Val);
@@ -122,7 +133,8 @@ std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstr
             const EvtHandle event(batch[index]);
             EventEntry entry;
             if (entries.size() < maximum && ReadSystemValues(context.get(), event.get(), entry)) {
-                if (entry.id == 20 || entry.id == 1001 || entry.id == 41) entry.firstValue = FirstValue(data.get(), event.get());
+                if (entry.id == 19 || entry.id == 20 || entry.id == 1001 || entry.id == 41)
+                    entry.firstValue = FirstValue(data.get(), event.get(), entry);
                 entry.message = FormatEventMessage(publishers.Get(entry.provider), event.get());
                 entries.push_back(std::move(entry));
             } else if (entries.size() < maximum) {

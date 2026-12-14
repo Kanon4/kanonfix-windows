@@ -217,6 +217,32 @@ bool Console::IsRoutineSelection() const noexcept
     return true;
 }
 
+void Console::SelectUpdateRepair()
+{
+    if (snapshot_.running) return;
+    ClearSelection();
+    page_ = static_cast<int>(TaskPage::Fix);
+    const auto tasks = PageTasks();
+    for (size_t row = 0; row < tasks.size(); ++row) {
+        if (catalog_[tasks[row]].info.label == "WU FIX") {
+            checked_[tasks[row]] = true;
+            cursor_ = row;
+            break;
+        }
+    }
+    offset_ = 0;
+    tab_ = 1;
+    expanded_ = true;
+}
+
+void Console::SelectScan() noexcept
+{
+    if (snapshot_.running) return;
+    for (std::size_t index = 0; index < catalog_.size(); ++index)
+        checked_[index] = catalog_[index].info.page == TaskPage::Scan;
+    showResults_ = false;
+}
+
 void Console::SelectRoutine() noexcept
 {
     if (snapshot_.running) {
@@ -325,6 +351,12 @@ void Console::StartRun(double now)
         plan += std::wstring(info.label.begin(), info.label.end()) + L"  ";
         plan += std::wstring(info.helpEnglish.begin(), info.helpEnglish.end()) + L"\n";
     }
+    if (IsRoutineSelection()) {
+        plan = L"Routine repair\nCheck disk events, space, update failures and pending restarts. "
+               L"Delete user temp files older than 24 hours and flush DNS.\n\n"
+               L"إصلاح روتيني\nمراجعة أخطاء القرص والمساحة والتحديثات وإعادة التشغيل. "
+               L"حذف ملفات المستخدم المؤقتة الأقدم من يوم ومسح ذاكرة أسماء المواقع.\n";
+    }
     if (autoPlan) {
         changes = true;
         plan += L"Auto-repair ON: scan first, then request a restore point and run DISM / SFC only for current corruption. "
@@ -388,6 +420,7 @@ LcdContent Console::ScreenContent() const
         content.value = std::format("{}%", snapshot_.percent);
         content.detail = snapshot_.detail;
         content.progress = snapshot_.percent;
+        if (snapshot_.mediaRepair && snapshot_.stopping) content.detail = "STOP REQUESTED";
         if (snapshot_.cleanup) {
             const auto now = GetTickCount64();
             const auto seconds = (now - snapshot_.taskAt) / 1000;
@@ -416,8 +449,12 @@ LcdContent Console::ScreenContent() const
 
     const std::size_t checked = CheckedCount();
     content.message = "PRESS START";
-    if (IsRoutineSelection()) {
-        content.subMessage = runner_.AutoRepair() ? "AUTO REPAIR" : "SCAN ONLY";
+    if (checked == 1 && std::ranges::any_of(PageTasks(), [this](size_t i) {
+        return checked_[i] && catalog_[i].info.label == "WU FIX";
+    })) {
+        content.subMessage = "WU REPAIR";
+    } else if (IsRoutineSelection()) {
+        content.subMessage = "ROUTINE REPAIR";
     } else {
         content.subMessage = checked > 0 ? std::format("{} TASKS SET", checked) : "A: SELECT";
     }
@@ -595,7 +632,7 @@ TooltipTarget Console::TaskTooltip(std::size_t task) const
         text += "\nFINISHES AFTER A RESTART";
     }
     if (info.routine) {
-        text += "\nDEFAULT CHECK";
+        text += "\nROUTINE REPAIR";
     }
     return {text};
 }

@@ -1,3 +1,4 @@
+#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #include "core/TaskCatalog.h"
 #include "tasks/Guidance.h"
 #include "core/TaskRunner.h"
@@ -10,6 +11,7 @@
 #include <iostream>
 #include <format>
 #include "ui/MainWindow.h"
+#include <commctrl.h>
 #include <algorithm>
 #include "tasks/Servicing.h"
 #include "platform/Process.h"
@@ -72,6 +74,12 @@ int main(int argc, char **argv) {
         return 17;
     }
     const ComApartment com(COINIT_APARTMENTTHREADED);
+    if (argc == 2 && std::string_view(argv[1]) == "--read-update-history") {
+        for (const auto& issue : servicing::RecentIssues())
+            std::cout << std::hex << issue.code << std::dec << " attempts=" << issue.attempts
+                      << " keyed=" << !issue.event.updateId.empty() << std::endl;
+        return 0;
+    }
     Connectivity net;
     TaskDefinition fake[] = {
         {{.label = "SFC CHK", .repairs = {"DISM FIX", "SFC FIX"}},
@@ -156,25 +164,31 @@ int main(int argc, char **argv) {
               "automatic flow: finish scans, restore, repair, verify despite past outages");
     }
     auto tasks = TaskCatalog();
+    const std::set<std::string_view> defaults{"EVENTS","VOLUMES","WU CHECK","REBOOT","TEMP","DNS"};
+    std::vector<size_t> routine;
     std::set<std::string_view> labels;
     std::vector<size_t> selection;
     for (size_t i = 0; i < tasks.size(); ++i) {
         const auto &info = tasks[i].info;
         if (!labels.insert(info.label).second || !tasks[i].run || info.helpArabic.empty() || info.helpEnglish.empty())
             return 2;
-        if (info.routine && info.page != TaskPage::Scan)
-            return 3;
+        if (info.routine != defaults.contains(info.label)) return 3;
+        if (info.routine) {
+            if (!info.repairs.front().empty() || info.needsRestart || info.needsInternet) return 3;
+            routine.push_back(i);
+        }
         for (auto repair : info.repairs)
             if (!repair.empty() && repair != "DISM FIX" && repair != "SFC FIX")
                 return 4;
         if (IsCheck(info))
             selection.push_back(i);
     }
+    Check(routine.size()==6,"six light defaults");
     for (int page=0;page<kPageCount;++page) {
         const auto rows=std::ranges::count_if(tasks,[&](const auto& task) {
             return static_cast<int>(task.info.page)==page && task.info.label.size()<=8;
         });
-        Check(rows==(page==0 ? 8 : 7),"all rows present");
+        Check(rows==(page==0 || page==1 ? 8 : 7),"all rows present");
     }
     std::cout << "catalog " << tasks.size() << std::endl;
     TaskRunner runner(tasks, net);
@@ -189,7 +203,45 @@ int main(int argc, char **argv) {
         threw = true;
     }
     Check(threw, "missing log is not healthy");
+    if (mode == "--routine") {
+        if (GetFileAttributesW(L"C:\\Users\\WDAGUtilityAccount")==INVALID_FILE_ATTRIBUTES) return 55;
+        runner.SetAutoRepair(true);
+        Check(runner.Start(routine),"routine starts");
+        auto state=Wait(runner);
+        for (auto i : routine)
+            std::cout<<tasks[i].info.label<<" "<<StatusName(state.statuses[i])<<" "<<state.summaries[i]<<std::endl;
+        Check(state.reportsReady && !state.repairsAdded && !state.failures && state.total==6,"routine stays light");
+        const auto task=std::ranges::find_if(tasks,[](auto& t){return t.info.label=="WU FIX";});
+        for (int choice : {IDCANCEL,101,102}) {
+            Check(task!=tasks.end() && runner.Start({static_cast<size_t>(task-tasks.begin())}),"repair wizard starts");
+            bool clicked=false;
+            for (int i=0;i<300;++i) {
+                auto box=FindWindowW(L"#32770",L"KanonFix - Windows Update Repair");
+                DWORD pid{};
+                if (box && GetWindowThreadProcessId(box,&pid) && pid==GetCurrentProcessId()) {
+                    clicked=PostMessageW(box,TDM_CLICK_BUTTON,choice,0)!=FALSE;
+                    break;
+                }
+                Sleep(50);
+            }
+            if (!clicked) ExitProcess(65);
+            state=Wait(runner);
+            const auto index=static_cast<size_t>(task-tasks.begin());
+            if (choice==IDCANCEL) Check(state.skipped==1 && !state.failures,"repair wizard cancelled safely");
+            if (choice==101) Check(state.warnings==1 && !state.guides.empty(),"recovery requires manual completion");
+            if (choice==102) Check(state.summaries[index]=="NEED ISO" || state.statuses[index]==TaskStatus::Skipped,
+                                  "missing media or busy guard blocks DISM");
+        }
+    }
     if (mode == "--servicing") {
+        EventEntry failure{.id=20,.firstValue=L"0x800F081F",.updateId=L"one"};
+        EventEntry success{.id=19,.updateId=L"one"};
+        EventEntry different{.id=19,.updateId=L"two"};
+        auto issues=servicing::Unresolved({different,failure,failure,success,failure});
+        Check(issues.size()==1 && issues[0].attempts==2 && issues[0].code==0x800f081f,"same update consecutive failures");
+        Check(servicing::Unresolved({success,failure}).empty(),"newer success clears failure");
+        failure.updateId.clear();
+        Check(servicing::Unresolved({failure,failure}).size()==2,"unknown IDs never grouped");
         using servicing::State;
         Check(servicing::Code(L"2148468767", L"")==0x800f081f &&
               servicing::Code(L"", L"error 0x800F081F.")==0x800f081f &&
@@ -377,7 +429,7 @@ int main(int argc, char **argv) {
         Capture(canvas, "closed.ppm", 156);
         double time=1;
         for(int page=0;page<kPageCount;++page) {
-            for(int row=0;row<(page==0 ? 8 : 7);++row) {
+            for(int row=0;row<(page==0 || page==1 ? 8 : 7);++row) {
                 view.Press(ui::Control::ButtonB,time);
                 view.Render(canvas,time+2);
                 auto overlay=view.ArabicText(time+2);
@@ -387,7 +439,7 @@ int main(int argc, char **argv) {
             }
             view.Press(ui::Control::Right,time);
         }
-        Check(!runner.Snapshot().running,"50 help panels without starting a task");
+        Check(!runner.Snapshot().running,"51 help panels without starting a task");
         Check(view.DrawerHit({168, 138}) && !view.DrawerHit({168, 180}), "closed hit area");
         view.DrawerClick({168, 138});
         view.Update(1.21);
@@ -413,6 +465,14 @@ int main(int argc, char **argv) {
         view.Escape();
         view.Update(6.0);
         Check(view.Reveal() == 0 && !view.ArabicText(6.0), "Escape closes help then tray");
+        view.SelectUpdateRepair();
+        view.Update(7);
+        view.Render(canvas,7);
+        Capture(canvas,"wu-fix.ppm");
+        Check(!view.IsBusy() && view.Expanded(),"selecting WU FIX opens plan only");
+        view.SelectRoutine();
+        view.ToggleDrawer();
+        view.Update(8);
         ui::MainWindow win(GetModuleHandleW(nullptr), view, runner);
         Check(win.IsCreated(), "native layered window");
         auto h = FindWindowW(ui::MainWindow::kClassName, nullptr);

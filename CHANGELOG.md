@@ -4,6 +4,13 @@ All notable changes to KanonFix are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in `src/app/Version.h`; it is stamped into the executable's file properties and shown in the right-click menu and at the top of every run log.
 
+## [2.3.0] - 2026-12-14
+
+- Start with Routine repair selected. Keep full automatic scan and scan-only presets available from the context menu.
+- Track consecutive failures per update GUID and guide repeated source errors to WU FIX.
+- Offer Windows 11 Recovery and explicit local DISM repair from mounted media. Check media architecture, edition and build. Require user confirmation and leave installation verification to Windows Update.
+- Exercise the routine, UI, history matching and wizard cancellation in the disposable test suite.
+
 ## [2.2.0] - 2026-12-14
 
 - Defer WU CACHE, WU RESET, DO CACHE and WINSXS on pending reboot, update activity, servicing workers or unknown state.

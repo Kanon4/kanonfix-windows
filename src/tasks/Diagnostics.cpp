@@ -233,17 +233,20 @@ TaskOutcome Gateway(TaskContext &c) {
 }
 
 TaskOutcome UpdatesCheck(TaskContext &c) {
-    const auto errors = QueryEvents(L"System",
-                                    L"*[System[Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and EventID=20 and "
-                                    L"TimeCreated[timediff(@SystemTime)<=2592000000]]]",
-                                    100);
+    const auto errors = servicing::RecentIssues();
     std::set<DWORD> explained;
-    for (const auto &entry : errors) {
-        c.Finding(entry.time + L" " + entry.message);
-        const auto code = servicing::Code(entry.firstValue, entry.message);
-        if (explained.insert(code).second) c.Explain(servicing::Error(code));
+    bool repeatedSource = false;
+    for (const auto& issue : errors) {
+        c.Finding(std::format(L"{} x{} {}", issue.event.time, issue.attempts, issue.event.message));
+        if (explained.insert(issue.code).second) c.Explain(servicing::Error(issue.code));
+        repeatedSource |= issue.code == 0x800F081F && issue.attempts > 1;
     }
-    return errors.empty() ? TaskOutcome::Ok("NO FAILURES") : TaskOutcome::Warning(std::format("{} ERRORS 30D", errors.size()));
+    if (repeatedSource) {
+        c.Explain({"REPEATED 0x800F081F", "FIX > WU FIX", "If DISM already ran, use Windows 11 Recovery. Choose Reinstall now, never Reset PC.",
+                   L"لو سبق تشغيل الإصلاح، اختر إعادة التثبيت من استرداد ويندوز ١١. تجنب إعادة ضبط الكمبيوتر."});
+        return TaskOutcome::Warning("USE WU FIX");
+    }
+    return errors.empty() ? TaskOutcome::Ok("NO FAILURES") : TaskOutcome::Warning(std::format("{} OPEN 30D", errors.size()));
 }
 
 TaskOutcome SpacePreview(TaskContext &c) {

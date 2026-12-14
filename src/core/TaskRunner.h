@@ -27,6 +27,7 @@ struct RunSnapshot {
     std::optional<std::size_t> current;
     int percent = 0;
     bool cleanup = false;
+    bool mediaRepair = false;
     bool stopping = false;
     ULONGLONG startedAt = 0, taskAt = 0, progressAt = 0;
     ULONGLONG Elapsed(ULONGLONG now) const { return running ? now - startedAt : elapsedMs; }

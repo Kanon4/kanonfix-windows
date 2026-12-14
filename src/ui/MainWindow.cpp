@@ -22,7 +22,7 @@ constexpr double kLcdGridShade = 0.92;
 constexpr int kIconSize = 32;
 constexpr wchar_t kTitle[] = L"KanonFix";
 
-enum MenuCommand : UINT { kOpenLog = 1, kReports, kRecovery, kRecall, kRoutine, kClearTicks, kAutoRepair, kAlwaysOnTop, kMinimize, kStop, kExit };
+enum MenuCommand : UINT { kOpenLog = 1, kReports, kRecovery, kRecall, kRoutine, kUpdateRepair, kScanOnly, kDeepScan, kClearTicks, kAutoRepair, kAlwaysOnTop, kMinimize, kStop, kExit };
 
 std::uint32_t Premultiplied(Rgba color, double shade = 1.0)
 {
@@ -419,7 +419,10 @@ void MainWindow::ShowMenu(POINT screen)
     const UINT idleOnly = console_.IsBusy() ? MF_GRAYED : 0;
     AppendMenuW(menu, MF_STRING | idleOnly, kRecall, L"Reload previous checks (review only)");
     AppendMenuW(menu, MF_STRING | idleOnly, kRecovery, L"Open Windows System Restore...");
-    AppendMenuW(menu, MF_STRING | idleOnly, kRoutine, L"Scan only (disable auto-repair)");
+    AppendMenuW(menu, MF_STRING | idleOnly, kRoutine, L"Routine repair / إصلاح روتيني");
+    AppendMenuW(menu, MF_STRING | idleOnly, kUpdateRepair, L"Windows Update repair / إصلاح التحديثات");
+    AppendMenuW(menu, MF_STRING | idleOnly, kDeepScan, L"Full scan + auto-repair");
+    AppendMenuW(menu, MF_STRING | idleOnly, kScanOnly, L"Scan only (disable auto-repair)");
     AppendMenuW(menu, MF_STRING | idleOnly, kClearTicks, L"Untick everything");
     AppendMenuW(menu, MF_STRING | idleOnly | (runner_.AutoRepair() ? MF_CHECKED : 0), kAutoRepair, L"Auto-repair Windows files (DISM / SFC)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -458,8 +461,15 @@ void MainWindow::ShowMenu(POINT screen)
         } else MessageBoxW(window_, L"System Restore is unavailable.", kTitle, MB_OK | MB_ICONWARNING);
         break;
     }
+    case kUpdateRepair:
+        console_.SelectUpdateRepair();
+        break;
+    case kScanOnly:
+    case kDeepScan:
+        runner_.SetAutoRepair(command == kDeepScan);
+        console_.SelectScan();
+        break;
     case kRoutine:
-        runner_.SetAutoRepair(false);
         console_.SelectRoutine();
         break;
     case kClearTicks:
@@ -512,8 +522,9 @@ bool MainWindow::ConfirmClose()
     if (!console_.IsBusy()) {
         return true;
     }
-    if (runner_.Snapshot().cleanup) {
-        if (MessageBoxW(window_, L"Wait for DISM to finish and cancel the remaining tasks? The window will stay open.",
+    const auto state = runner_.Snapshot();
+    if (state.cleanup || state.mediaRepair) {
+        if (MessageBoxW(window_, L"Request cancellation? Active ISO or component cleanup commands finish first. Close any repair prompt too.",
                         kTitle, MB_YESNO | MB_ICONWARNING) == IDYES) runner_.Cancel();
         return false;
     }
@@ -522,7 +533,8 @@ bool MainWindow::ConfirmClose()
         return false;
     }
     runner_.Cancel();
-    return !runner_.Snapshot().cleanup;
+    const auto after = runner_.Snapshot();
+    return !after.cleanup && !after.mediaRepair;
 }
 
 void MainWindow::SetPixelIcon()

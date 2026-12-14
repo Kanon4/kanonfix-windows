@@ -23,9 +23,22 @@ During component cleanup the clock and moving bar indicate that DISM has yet to 
 
 ## Overview
 
-KanonFix 2.1 is a portable Windows maintenance console. It has 50 tasks, seven pages and English and Arabic help for every row. The compact case stays the same size until you click the lower arrow or press **Tab**.
+KanonFix 2.3 is a portable Windows maintenance console. It has 51 tasks, seven pages and English and Arabic help for every row. The compact case stays the same size until you click the lower arrow or press **Tab**.
 
-Eight SCAN checks are selected at launch. Automatic system file repair is on by default. Review the initial confirmation before starting. Right-click and choose Scan only to disable automatic repair for the session. Use stable power during repairs. Windows may correct an error online during its native disk scan. Cleanup, restarts, driver updates and scheduled volume repair are never added to the default scan. Select only the tasks you need.
+**Routine repair** starts with six items checked across pages. Press START and review the changes. EVENTS checks disk events, VOLUMES checks free space, WU CHECK reviews update history, and REBOOT checks pending restart flags. TEMP deletes user temp files last written more than 24 hours ago. DNS clears the resolver cache. Duration depends on the number of files and events. Opening the app alone changes nothing.
+
+Right-click for **Full scan + auto-repair** or **Scan only** to select all eight SCAN items. Only the full plan enables automatic repairs for that selection. Windows may correct an error online during its native disk scan. Use stable power during repairs.
+
+### When Windows Update fails with 0x800F081F
+
+WU CHECK reviews up to 500 recent installation results over 30 days. A later success for the same update GUID clears an earlier failure. A newer cumulative update with a different GUID may supersede an older entry. Confirm the current result in Windows Update. A clean DISM check alone cannot verify that the update installed.
+
+Right-click **Windows Update repair** to select only WU FIX. Review PLAN and press START. Choose a method in the bilingual dialog.
+
+- **Windows 11 Recovery** requests the Recovery settings page under the signed-in user's token. Under **Fix problems using Windows Update**, choose **Reinstall now** when ready. This [Microsoft repair option](https://support.microsoft.com/en-us/windows/deployment/install-upgrade/fix-issues-by-reinstalling-the-current-version-of-windows) preserves apps, settings and files. Avoid Reset PC. Availability varies with Windows version and policy. Back up important data first, use stable power and internet, and wait for other updates to finish.
+- **Use a mounted ISO** uses DISM with LimitAccess and an explicit WIM or ESD index after confirmation. Mount only trusted media. The app requires matching edition, architecture and build. Check language and patch level yourself against [Microsoft's repair source requirements](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/configure-a-windows-repair-source). Activity checks can defer this operation. A successful command triggers component verification unless a restart is needed.
+
+Retry the update in Settings and confirm installation. Opening Settings or running a component repair does not mark the update installed. No automatic reinstall, reset, reboot or cache purge is triggered by history.
 
 <p align="center"><img src="docs/images/drawer.png" alt="KanonFix system readings on the sliding display" width="672"></p>
 
@@ -55,13 +68,13 @@ Get-FileHash .\KanonFix.exe -Algorithm SHA256
 | CHECK | Top CPU, memory and I/O users, startup programs, volumes and TRIM, temp size, connection settings, IPv4 gateway echo, update errors |
 | INSPECT | Downloads, minidumps, power plan, Defender health, restart indicators, hotfix history and shell response |
 | TOOLS | Windows Audio, print spooler, Search, Bluetooth and font service recovery, Store cache reset, USB status |
-| FIX | Restore point, DISM repair (Windows Update or a mounted ISO), SFC repair, disk repair at restart, Windows Update reset, icon cache rebuild, memory test |
+| FIX | Restore point, DISM repair (Windows Update or a mounted ISO), SFC repair, disk repair at restart, Windows Update reset, icon cache rebuild, memory test, Windows Update repair |
 | CLEAN | User temp, Windows temp, Windows Update cache, WinSxS cleanup, recycle bin, crash reports, Delivery Optimization cache |
 | NET+ | Network stack reset, DNS flush, clock sync, Defender update and quick scan, driver updates, app updates with winget |
 
 Online-only tasks lock while offline. DISM can use trusted mounted installation media with confirmation. Restart badges mark changes that may require a reboot. **DISK FIX** targets the Windows volume only. Driver updates require individual approval. **APP UPD** can update multiple applications and accept license agreements. Review the confirmation before continuing.
 
-The default automatic plan can add a restore point, DISM and SFC. Failed restore requests block dependent changes. A critical SMART result pauses heavy work. A warning or missing storage telemetry blocks automatic repairs. Manual selections need separate attention. Choose RESTORE explicitly to gate a manual repair on a restore point. Back up personal data separately. Windows System Restore cannot undo every change.
+The full automatic scan can add a restore point, DISM and SFC. Failed restore requests block dependent changes. A critical SMART result pauses heavy work. A warning or missing storage telemetry blocks automatic repairs. Manual selections need separate attention. Choose RESTORE explicitly to gate a manual repair on a restore point. Back up personal data separately. Windows System Restore cannot undo every change.
 
 FILES scans regular files directly inside Downloads. It groups equal sizes and compares SHA-256 digests, with a 4,096-entry and 1 GiB read limit. It never deletes matches. TMP SIZE counts recent and locked files and is not a guarantee of recoverable space. DUMPS reads supported MDMP exception records. BSOD summarizes kernel event codes. Neither identifies a guilty driver with certainty.
 

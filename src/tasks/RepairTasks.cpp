@@ -12,6 +12,8 @@
 
 #include <Windows.h>
 #include <SRRestorePtAPI.h>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
 #include <TlHelp32.h>
 
 #include <algorithm>
@@ -239,6 +241,118 @@ TaskOutcome CreateRestorePoint(TaskContext& context)
     return TaskOutcome::Ok("POINT READY");
 }
 
+static TaskOutcome RepairFromMedia(TaskContext& context, bool guarded)
+{
+    context.SetDetail("LOOKING FOR ISO");
+    const auto image = FindInstallImage(ReadRegistryText(kCurrentVersionKey, L"EditionID", RRF_RT_REG_SZ));
+    if (!image) {
+        context.Log(L"Mount a Windows ISO that matches this edition, then run DISM FIX again.");
+        context.Explain({"MATCHING ISO NEEDED", "MOUNT WINDOWS INSTALL MEDIA",
+            "Use official media matching your version, language and edition. Retry after mounting.",
+            L"استخدم نسخة رسمية مطابقة لإصدار ويندوز ولغته ومعماريته. افتح ملف النسخة ثم أعد المحاولة."});
+        return TaskOutcome::Failed("NEED ISO");
+    }
+
+    const auto question = L"Confirm trusted Windows media with the correct language and current patch level.\n" + image->path;
+    if (MessageBoxW(nullptr, question.c_str(), L"KanonFix - Confirm source",
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND) != IDYES || context.IsCancelled())
+        return TaskOutcome::Skipped("NO SOURCE");
+    if (guarded) {
+        if (auto stop = servicing::Guard(context, servicing::Inspect())) return *stop;
+    }
+    context.SetDetail("ISO SOURCE");
+    context.SetProgress(0);
+    const std::wstring source = std::format(L"{}:{}:{}", image->compressed ? L"esd" : L"wim", image->path, image->index);
+    const ProcessResult result = RunTool(
+        context, paths::SystemTool(L"dism.exe") + L" /Online /Cleanup-Image /RestoreHealth /Source:" + source + L" /LimitAccess", {}, true);
+    if (result.cancelled) {
+        return TaskOutcome::Cancelled();
+    }
+    if (result.started && result.exitCode == ERROR_SUCCESS_REBOOT_REQUIRED) return TaskOutcome::Ok("ISO RESTART", true);
+    if (result.started && result.exitCode == 0) return TaskOutcome::Ok("ISO COMPLETE");
+    context.Explain(servicing::Error(result.exitCode));
+    return TaskOutcome::Failed("REPAIR FAILED");
+}
+
+static bool OpenRecoverySettings()
+{
+    const auto token = UnelevatedUserToken();
+    if (!token) return false;
+    const auto explorer = paths::WindowsDirectory() / L"explorer.exe";
+    auto command = paths::Quoted(explorer) + L" ms-settings:recovery";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessWithTokenW(token.Get(), 0, explorer.c_str(), command.data(), 0, nullptr,
+                                 explorer.parent_path().c_str(), &startup, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+TaskOutcome UpdateRepair(TaskContext& context)
+{
+    context.SetDetail("UPDATE HISTORY");
+    std::wstring intro;
+    try {
+        for (const auto& issue : servicing::RecentIssues()) {
+            if (issue.code != 0x800F081F) continue;
+            intro = std::format(L"0x800F081F  /  {} attempt(s)  /  {}\n\n", issue.attempts, issue.event.time);
+            context.Finding(issue.event.message);
+            context.Explain(servicing::Error(issue.code));
+            break;
+        }
+    } catch (...) {
+        context.Log(L"Windows Update history unavailable");
+    }
+    if (context.IsCancelled()) return TaskOutcome::Cancelled();
+    context.SetDetail("CHOOSE REPAIR");
+    constexpr int recovery = 101, media = 102;
+    const TASKDIALOG_BUTTON choices[] = {
+        {recovery, L"Windows 11 Recovery  /  استرداد ويندوز\n"
+                   L"Open Settings. Under Fix problems using Windows Update, select Reinstall now to keep apps, files and settings. Avoid Reset PC.\n"
+                   L"اختر إعادة التثبيت الآن من إصلاح المشكلات باستخدام تحديث ويندوز. تجنب إعادة ضبط الكمبيوتر."},
+        {media, L"Use a mounted ISO  /  إصلاح من نسخة محلية\n"
+                L"Run DISM with a matching Windows image instead of downloading repair files.\n"
+                L"استخدم نسخة رسمية مطابقة ومركبة كمصدر للإصلاح."}
+    };
+    const auto prompt = intro +
+        L"Back up files, use stable power and wait for updates to finish. Recovery needs internet.\n"
+        L"احفظ نسخة احتياطية وانتظر استقرار الكهرباء وانتهاء التحديثات. الاسترداد يحتاج إنترنت.";
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
+    config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    config.pszWindowTitle = L"KanonFix - Windows Update Repair";
+    config.pszMainInstruction = L"Choose a repair method  /  اختر طريقة الإصلاح";
+    config.pszContent = prompt.c_str();
+    config.cButtons = 2;
+    config.pButtons = choices;
+    config.nDefaultButton = IDCANCEL;
+    int choice = IDCANCEL;
+    if (FAILED(TaskDialogIndirect(&config, &choice, nullptr, nullptr))) return TaskOutcome::Failed("DIALOG ERROR");
+    if (context.IsCancelled()) return TaskOutcome::Cancelled();
+    if (choice == recovery) {
+        const bool launched = OpenRecoverySettings();
+        context.Explain({"WINDOWS 11 RECOVERY", "FIX PROBLEMS USING WINDOWS UPDATE",
+            "Choose Reinstall now. Avoid Reset PC. Use stable power. After restart, retry the update.",
+            L"اختر إعادة التثبيت الآن وليس إعادة ضبط الكمبيوتر. تأكد من استقرار الكهرباء ثم أعد التحديث بعد التشغيل."});
+        return TaskOutcome::Warning(launched ? "FINISH IN SETTINGS" : "OPEN RECOVERY");
+    }
+    if (choice != media) return TaskOutcome::Skipped("USER SKIPPED");
+    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
+    auto outcome = RepairFromMedia(context, true);
+    if (context.IsCancelled()) return TaskOutcome::Cancelled();
+    if (outcome.status != TaskStatus::Ok || outcome.restartRequired) return outcome;
+    context.SetDetail("VERIFYING");
+    const auto check = ScanComponentStore(context);
+    if (check.status == TaskStatus::Cancelled) return check;
+    context.Explain({"CHECK WINDOWS UPDATE", "INSTALLATION UNVERIFIED",
+        "Retry the update. If it fails again, open WU FIX and choose Windows 11 Recovery.",
+        L"أعد محاولة تثبيت التحديث. إذا فشل مجددًا اختر استرداد ويندوز من إصلاح التحديثات."});
+    return TaskOutcome::Warning(check.status == TaskStatus::Ok ? "RETRY UPDATE" : "CHECK STORE", check.restartRequired);
+}
+
 TaskOutcome RepairComponentStore(TaskContext& context)
 {
     if (context.IsOnline()) {
@@ -257,26 +371,7 @@ TaskOutcome RepairComponentStore(TaskContext& context)
         }
     }
 
-    context.SetDetail("LOOKING FOR ISO");
-    const auto image = FindInstallImage(ReadRegistryText(kCurrentVersionKey, L"EditionID", RRF_RT_REG_SZ));
-    if (!image) {
-        context.Log(L"Mount a Windows ISO that matches this edition, then run DISM FIX again.");
-        return TaskOutcome::Failed("NEED ISO");
-    }
-
-    const auto question = L"Use this mounted Windows image? Only approve installation media you trust.\n" + image->path;
-    if (MessageBoxW(nullptr, question.c_str(), L"KanonFix - Confirm source",
-                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND) != IDYES || context.IsCancelled())
-        return TaskOutcome::Skipped("NO SOURCE");
-    context.SetDetail("ISO SOURCE");
-    context.SetProgress(0);
-    const std::wstring source = std::format(L"{}:{}:{}", image->compressed ? L"esd" : L"wim", image->path, image->index);
-    const ProcessResult result = RunTool(
-        context, paths::SystemTool(L"dism.exe") + L" /Online /Cleanup-Image /RestoreHealth /Source:" + source + L" /LimitAccess");
-    if (result.cancelled) {
-        return TaskOutcome::Cancelled();
-    }
-    return result.exitCode == 0 ? TaskOutcome::Ok("REPAIRED ISO") : TaskOutcome::Failed("REPAIR FAILED");
+    return RepairFromMedia(context, false);
 }
 
 TaskOutcome RepairSystemFiles(TaskContext& context)

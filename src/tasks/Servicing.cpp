@@ -6,6 +6,7 @@
 #include <wrl/client.h>
 #include <format>
 #include <cwchar>
+#include <map>
 
 namespace kf::servicing {
 
@@ -23,13 +24,43 @@ DWORD Code(std::wstring_view value, std::wstring_view message)
     return end == token.c_str() + token.size() ? code : 0;
 }
 
+std::vector<UpdateIssue> Unresolved(const std::vector<EventEntry>& newestFirst)
+{
+    // The first result for a GUID wins. Only count consecutive failures with the same HRESULT.
+    std::map<std::wstring, size_t> open;
+    std::vector<UpdateIssue> issues;
+    for (const auto& e : newestFirst) {
+        if (e.id != 19 && e.id != 20) continue;
+        const auto code = Code(e.firstValue, e.message);
+        if (!e.updateId.empty()) {
+            auto [it, fresh] = open.emplace(e.updateId, issues.size());
+            if (e.id == 19) it->second = SIZE_MAX;
+            else if (!fresh && it->second != SIZE_MAX) {
+                auto& prior = issues[it->second];
+                if (prior.code == code) ++prior.attempts;
+                else it->second = SIZE_MAX;
+            }
+            if (!fresh) continue;
+        }
+        if (e.id == 20) issues.push_back({e, code, 1});
+    }
+    return issues;
+}
+
+std::vector<UpdateIssue> RecentIssues()
+{
+    return Unresolved(QueryEvents(L"System",
+        L"*[System[Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and (EventID=19 or EventID=20) and "
+        L"TimeCreated[timediff(@SystemTime)<=2592000000]]]", 500));
+}
+
 Guide Error(DWORD code)
 {
     const auto id = code ? std::format("0x{:08X}", code) : std::string("UNKNOWN CODE");
     switch (code) {
     case 0x800F081F:
-        return {id, "SOURCE FILES MISSING", "Windows needs repair files. Retry Windows Update. If it fails, use matching media.",
-                L"ملفات الإصلاح غير متاحة. أعد محاولة التحديث. لو تكرر الخطأ استخدم وسيط إصلاح مطابق لنسخة ويندوز."};
+        return {id, "SOURCE FILES MISSING", "Missing repair files. Open FIX > WU FIX for Recovery or matching Windows media.",
+                L"ملفات الإصلاح غير متاحة. افتح إصلاح التحديثات من صفحة الإصلاح للاسترداد أو استخدام نسخة مطابقة."};
     case 0x80070070:
         return {id, "LOW DISK SPACE", "Free space on the Windows drive, then retry Windows Update.",
                 L"المساحة غير كافية. وفر مساحة على قرص ويندوز ثم أعد التحديث."};

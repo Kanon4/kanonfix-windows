@@ -1,4 +1,4 @@
-# KanonFix 2.2 test guide
+# KanonFix 2.3 test guide
 
 ## Disposable Windows Sandbox
 
@@ -15,8 +15,9 @@ Use a Windows host with Windows Sandbox and the wsb command, Visual Studio 2026 
 The runner creates a new instance with networking, clipboard sharing and GPU virtualization disabled. It maps a read-only binary directory and a new writable result directory. It closes that instance in a finally block. Results stay in the unique obj subdirectory printed at exit.
 
 - Basic checks use synthetic task outcomes for ordering, critical disk health, failed restore, repair dependencies, verification, overlap rejection and cancellation. They also check invalid selection, escaping and missing event logs.
-- UI checks validate eight SCAN rows and seven rows per other page, Arabic help availability, drawer geometry, animation reversal, Escape, Tab and pointer input. The release test starts the actual application, opens the drawer and exits. The simulated crash and shutdown frames capture the native Arabic layer. Other PPM frames show the base pixel renderer. Tests check lookup and bilingual coverage for all 552 entries.
-- File checks create two throwaway files and verify that a 30-day threshold preserves the recent one.
+- UI checks validate eight SCAN and eight FIX rows and seven rows per other page, Arabic help availability, drawer geometry, animation reversal, Escape, Tab and pointer input. The release test starts the actual application, opens the drawer and exits. The simulated crash and shutdown frames capture the native Arabic layer. Other PPM frames show the base pixel renderer. Tests check lookup and bilingual coverage for all 552 entries.
+- File checks create two throwaway files and verify that a 24-hour threshold preserves the recent one.
+- Routine checks exercise the six default selections with automatic repair enabled. The SYSTEM guest can skip TEMP when it has no interactive token. The wizard test exercises cancellation, Recovery handoff without a user token, and the guarded ISO option without mounted media. It does not start a reinstall. Update history fixtures cover repeated failures, a later success and missing IDs. The test binary supports --read-update-history for a read-only summary without running the other suites.
 - Quick diagnostics attempt 20 tasks. Tests force scan-only for real diagnostic tasks. The full set adds DISM, SFC and an online disk scan. Servicing checks can take several minutes. A completed run can include findings, unavailable hardware, warnings and skips. Read the task-level results.
 - Service tests explicitly restart or start Windows Audio, Spooler and FontCache and flush DNS in the guest. Review each individual result. Only run them in a disposable guest.
 
