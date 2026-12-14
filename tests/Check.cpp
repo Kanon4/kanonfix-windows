@@ -14,6 +14,7 @@
 #include <commctrl.h>
 #include <algorithm>
 #include "tasks/Servicing.h"
+#include "tasks/ToolSupport.h"
 #include "platform/Process.h"
 #include <set>
 #include <fstream>
@@ -52,6 +53,8 @@ void Capture(const ui::Canvas &canvas, const char *name, int height = ui::layout
 
 namespace kf::ui {
 struct FrameCheck {
+    static void Tick(MainWindow& w) { w.Frame(); }
+    static HWND Owner(MainWindow& w) { return w.window_; }
     static void Save(MainWindow& window, const char* name) {
         window.Frame();
         const auto width = window.art_.Width() * window.scale_;
@@ -87,7 +90,9 @@ int main(int argc, char **argv) {
         {{.label = "RESTORE", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Failed("PROTECTION OFF"); }},
         {{.label = "DISM FIX", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Ok("MOCK"); }},
         {{.label = "SFC FIX", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Ok("MOCK"); }},
-        {{.label = "SMART"}, [](TaskContext &) { return TaskOutcome::Failed("BACKUP NOW"); }}};
+        {{.label = "SMART"}, [](TaskContext &) { return TaskOutcome::Failed("BACKUP NOW"); }},
+        {{.label = "DISK FIX", .page = TaskPage::Fix}, [](TaskContext &) { return TaskOutcome::Ok("MOCK"); }},
+        {{.label = "TEMP", .page = TaskPage::Clean}, [](TaskContext &) { return TaskOutcome::Ok("MOCK"); }}};
     unsigned last = 0;
     for (auto [code,name] : guide::codes) {
         auto g = guide::Crash(code);
@@ -109,16 +114,22 @@ int main(int argc, char **argv) {
     mock.SetAutoRepair(true);
     mock.Start({0});
     r = Wait(mock);
-    Check(r.statuses[1] == TaskStatus::Failed && r.skipped == 2, "failed restore blocks both repairs");
-    mock.Start({0, 2, 4});
+    Check(r.statuses[1]==TaskStatus::Warning && !r.skipped && r.statuses[2]==TaskStatus::Ok &&
+          r.statuses[3]==TaskStatus::Warning && r.summaries[3]=="CHECK AGAIN", "failed restore continues both repairs");
+    mock.Start({1,2,4,5,6});
     r = Wait(mock);
-    Check(r.skipped == 2 && r.failures == 1, "critical disk preflight");
+    Check(r.skipped==1 && r.statuses[5]==TaskStatus::Skipped && r.statuses[2]==TaskStatus::Ok &&
+          r.statuses[6]==TaskStatus::Ok, "failed SMART blocks only disk fix");
+    fake[4].run=[](TaskContext&){return TaskOutcome::Warning("DRIVE WARN");};
+    mock.Start({0,4,5});
+    r=Wait(mock);
+    Check(!r.skipped && r.statuses[5]==TaskStatus::Ok,"SMART warning allows repairs");
     fake[1].run = [](TaskContext&) { return TaskOutcome::Ok("RESTORED"); };
     fake[2].run = [](TaskContext&) { return TaskOutcome::Failed("DISM FAIL"); };
     mock.Start({0});
     r = Wait(mock);
-    Check(r.statuses[1]==TaskStatus::Ok && r.statuses[2]==TaskStatus::Failed && r.statuses[3]==TaskStatus::Skipped,
-          "failed component repair prevents dependent action");
+    Check(r.statuses[1]==TaskStatus::Ok && r.statuses[2]==TaskStatus::Failed && r.statuses[3]==TaskStatus::Warning && !r.skipped,
+          "SFC continues after failed component repair");
     fake[0].run = [](TaskContext& ctx) {
         ctx.Finding(L"Report <test> \"quote\" & text");
         return TaskOutcome::Ok("CLEAN");
@@ -164,7 +175,8 @@ int main(int argc, char **argv) {
               "automatic flow: finish scans, restore, repair, verify despite past outages");
     }
     auto tasks = TaskCatalog();
-    const std::set<std::string_view> defaults{"EVENTS","VOLUMES","WU CHECK","REBOOT","TEMP","DNS"};
+    const std::set<std::string_view> defaults{"DISM CHK","SFC CHK","DISK","SMART","DRIVERS","BSOD","EVENTS",
+        "VOLUMES","WU CHECK","REBOOT","TEMP","WIN TEMP","CRASHES","DNS","TIME","DEF UPD","DEF SCAN"};
     std::vector<size_t> routine;
     std::set<std::string_view> labels;
     std::vector<size_t> selection;
@@ -174,16 +186,28 @@ int main(int argc, char **argv) {
             return 2;
         if (info.routine != defaults.contains(info.label)) return 3;
         if (info.routine) {
-            if (!info.repairs.front().empty() || info.needsRestart || info.needsInternet) return 3;
             routine.push_back(i);
         }
         for (auto repair : info.repairs)
-            if (!repair.empty() && repair != "DISM FIX" && repair != "SFC FIX")
+            if (!repair.empty() && repair != "DISM FIX" && repair != "SFC FIX" && repair != "DISK FIX" && repair != "DRV UPD")
                 return 4;
         if (IsCheck(info))
             selection.push_back(i);
     }
-    Check(routine.size()==6,"six light defaults");
+    Check(routine.size()==17,"17 routine tasks including DISM CHK and SFC CHK");
+    for (auto [name,target] : {std::pair{"DISK","DISK FIX"}, {"EVENTS","DISK FIX"}, {"DRIVERS","DRV UPD"}}) {
+        auto scan=std::ranges::find_if(tasks,[&](auto& t){return t.info.label==name;});
+        auto fix=std::ranges::find_if(tasks,[&](auto& t){return t.info.label==target;});
+        Check(scan!=tasks.end() && fix!=tasks.end() && scan->info.repairs[0]==target && scan<fix,name);
+        TaskDefinition linked[] = {*scan, fake[1], *fix};
+        linked[0].run=[](TaskContext&){return TaskOutcome::Warning("TEST").WithRepair();};
+        linked[2].info.needsInternet=false;
+        linked[2].run=[](TaskContext& c){return c.Automatic()?TaskOutcome::Ok("QUEUED"):TaskOutcome::Failed("MANUAL");};
+        TaskRunner link(linked,net);
+        link.Start({0});
+        auto result=Wait(link);
+        Check(result.repairsAdded==2 && result.summaries[2]=="QUEUED",target);
+    }
     for (int page=0;page<kPageCount;++page) {
         const auto rows=std::ranges::count_if(tasks,[&](const auto& task) {
             return static_cast<int>(task.info.page)==page && task.info.label.size()<=8;
@@ -205,35 +229,86 @@ int main(int argc, char **argv) {
     Check(threw, "missing log is not healthy");
     if (mode == "--routine") {
         if (GetFileAttributesW(L"C:\\Users\\WDAGUtilityAccount")==INVALID_FILE_ATTRIBUTES) return 55;
-        runner.SetAutoRepair(true);
-        Check(runner.Start(routine),"routine starts");
-        auto state=Wait(runner);
-        for (auto i : routine)
-            std::cout<<tasks[i].info.label<<" "<<StatusName(state.statuses[i])<<" "<<state.summaries[i]<<std::endl;
-        Check(state.reportsReady && !state.repairsAdded && !state.failures && state.total==6,"routine stays light");
+        // Simulate all changes and scans. Never mark a real volume dirty during routine tests.
+        std::vector<TaskDefinition> simulated(tasks.begin(),tasks.end());
+        for (auto& t:simulated) {
+            t.info.needsInternet=false;
+            t.run=[](TaskContext&){return TaskOutcome::Ok("MOCK");};
+        }
+        TaskRunner full(simulated,net);
+        Check(full.Start(routine),"routine starts");
+        auto state=Wait(full);
+        Check(state.reportsReady && !state.failures && state.total==17 && state.statuses[0]==TaskStatus::Ok &&
+              state.statuses[1]==TaskStatus::Ok, "routine runs DISM CHK and SFC CHK");
+        ui::Console view(tasks,runner,net);
+        ui::MainWindow win(GetModuleHandleW(nullptr),view,runner);
+        const auto owner=ui::FrameCheck::Owner(win);
+        const auto thread=GetCurrentThreadId();
         const auto task=std::ranges::find_if(tasks,[](auto& t){return t.info.label=="WU FIX";});
         for (int choice : {IDCANCEL,101,102}) {
             Check(task!=tasks.end() && runner.Start({static_cast<size_t>(task-tasks.begin())}),"repair wizard starts");
-            bool clicked=false;
-            for (int i=0;i<300;++i) {
-                auto box=FindWindowW(L"#32770",L"KanonFix - Windows Update Repair");
-                DWORD pid{};
-                if (box && GetWindowThreadProcessId(box,&pid) && pid==GetCurrentProcessId()) {
-                    clicked=PostMessageW(box,TDM_CLICK_BUTTON,choice,0)!=FALSE;
-                    break;
+            std::jthread respond([=]{
+                for (int i=0;i<300;++i) {
+                    auto box=FindWindowW(L"#32770",L"KanonFix - Windows Update Repair");
+                    if (box && GetWindowThreadProcessId(box,nullptr)==thread && GetWindow(box,GW_OWNER)==owner) {
+                        if (PostMessageW(box,TDM_CLICK_BUTTON,choice,0)) return;
+                    }
+                    Sleep(50);
                 }
-                Sleep(50);
+                ExitProcess(65);
+            });
+            while (runner.Snapshot().running) {
+                ui::FrameCheck::Tick(win);
+                Sleep(10);
             }
-            if (!clicked) ExitProcess(65);
+            respond.join();
             state=Wait(runner);
             const auto index=static_cast<size_t>(task-tasks.begin());
             if (choice==IDCANCEL) Check(state.skipped==1 && !state.failures,"repair wizard cancelled safely");
             if (choice==101) Check(state.warnings==1 && !state.guides.empty(),"recovery requires manual completion");
-            if (choice==102) Check(state.summaries[index]=="NEED ISO" || state.statuses[index]==TaskStatus::Skipped,
-                                  "missing media or busy guard blocks DISM");
+            if (choice==102) Check(state.summaries[index]=="NEED ISO",
+                                  "missing media blocks DISM");
         }
     }
     if (mode == "--servicing") {
+        {
+            auto prompts=std::vector<TaskDefinition>(tasks.begin(),tasks.end());
+            prompts[0].run=[](TaskContext& c) {
+                if (c.Ask(PromptKind::Driver,L"First driver")!=IDCANCEL) return TaskOutcome::Failed("CANCEL");
+                if (c.Ask(PromptKind::Driver,L"Next driver")!=IDNO) return TaskOutcome::Failed("SECOND");
+                if (c.Ask(PromptKind::Iso,L"Test media")!=IDNO) return TaskOutcome::Failed("SOURCE");
+                return TaskOutcome::Ok("PROMPTS");
+            };
+            TaskRunner dialogRunner(prompts,net);
+            ui::Console display(prompts,dialogRunner,net);
+            ui::MainWindow window(GetModuleHandleW(nullptr),display,dialogRunner);
+            const auto owner=ui::FrameCheck::Owner(window);
+            const auto thread=GetCurrentThreadId();
+            std::jthread responses([=]{
+                for (int n=0;n<3;++n) {
+                    const auto title=n==2?L"KanonFix - Confirm source":L"KanonFix - Driver review";
+                    bool sent=false;
+                    for (int i=0;i<300;++i) {
+                        auto box=FindWindowW(L"#32770",title);
+                        if (box && GetWindowThreadProcessId(box,nullptr)==thread && GetWindow(box,GW_OWNER)==owner) {
+                            SendMessageW(box,WM_COMMAND,n?IDNO:IDCANCEL,0);
+                            sent=true;
+                            Sleep(10);
+                            break;
+                        }
+                        Sleep(25);
+                    }
+                    if (!sent) ExitProcess(66);
+                }
+            });
+            dialogRunner.Start({0});
+            while (dialogRunner.Snapshot().running) {
+                ui::FrameCheck::Tick(window);
+                Sleep(15);
+            }
+            responses.join();
+            Check(dialogRunner.Snapshot().summaries[0]=="PROMPTS","owned driver and ISO dialogs on UI thread");
+        }
         EventEntry failure{.id=20,.firstValue=L"0x800F081F",.updateId=L"one"};
         EventEntry success{.id=19,.updateId=L"one"};
         EventEntry different{.id=19,.updateId=L"two"};
@@ -253,9 +328,10 @@ int main(int argc, char **argv) {
         std::cout << "guest servicing state " << static_cast<int>(servicing::Inspect()) << std::endl;
         TaskDefinition cases[] = {
             {{.label="GUARD"}, [](TaskContext& c){
-                for (auto state : {State::Installer,State::Worker,State::Recent,State::Restart,State::Unknown}) {
+                for (auto state : {State::Idle,State::Unknown,State::Restart}) {
                     auto result = servicing::Guard(c,state);
-                    if (!result || result->status != TaskStatus::Skipped) return TaskOutcome::Failed("UNSAFE");
+                    if (result.has_value()!=(state==State::Restart) || (result && result->status!=TaskStatus::Skipped))
+                        return TaskOutcome::Failed("BAD GUARD");
                 }
                 return servicing::Guard(c,State::Idle).value_or(TaskOutcome::Ok("SAFE"));
             }},
@@ -277,7 +353,7 @@ int main(int argc, char **argv) {
         for (int i=0;i<100 && trial.Snapshot().detail!="READY";++i) Sleep(20);
         auto s=trial.Snapshot();
         Check(s.running && s.detail=="READY","child alive before cancellation");
-        Check(s.cleanup && s.guides.size()==5 && s.statuses[0]==TaskStatus::Ok,"all busy states defer and idle allowed");
+        Check(s.cleanup && s.guides.size()==1 && s.statuses[0]==TaskStatus::Ok,"only pending restart defers WinSxS");
         Check(!s.Quiet(s.progressAt+299999) && s.Quiet(s.progressAt+300000) &&
               s.Elapsed(s.startedAt+10000)==10000,"live timer and five minute threshold");
         trial.Cancel();
@@ -332,7 +408,57 @@ int main(int argc, char **argv) {
         Check(stats.filesDeleted == 1 && stats.bytesFreed == 3 && std::filesystem::exists(root / "new.txt") &&
                   !std::filesystem::exists(root / "old.txt"),
               "age filter preserves recent files");
+        {
+            const auto locked = root / "new.txt";
+            UniqueHandle busy(CreateFileW(locked.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr));
+            auto skipped = DeleteContents(root);
+            Check(busy && skipped.filesSkipped==1 && !skipped.errors,"sharing violation logged without warning");
+            skipped.RecordSkip(ERROR_ACCESS_DENIED);
+            skipped.RecordSkip(ERROR_DISK_FULL);
+            Check(skipped.errors==1 && skipped.firstError==ERROR_DISK_FULL,"access denied separated from real errors");
+        }
         std::filesystem::remove(root / "new.txt");
+        const auto memory = root / "MEMORY.DMP";
+        std::ofstream(memory)<<"dump";
+        Check(!DeleteSingleFile(memory,std::chrono::hours(720)).filesDeleted,"recent memory dump kept");
+        std::filesystem::last_write_time(memory,std::filesystem::file_time_type::clock::now()-std::chrono::days(31));
+        Check(DeleteSingleFile(memory,std::chrono::hours(720)).bytesFreed==4,"old memory dump removed");
+        for (bool wide : {false,true}) {
+            std::ofstream stream(memory,std::ios::binary);
+            stream.write(wide?"PAGEDU64":"PAGEDUMP",8);
+            stream.seekp(wide?0x38:0x28);
+            DWORD code=0x1ca;
+            stream.write(reinterpret_cast<const char*>(&code),4);
+            stream.seekp(wide?0x40:0x2c);
+            const std::uint64_t base=wide?0x100000000ULL:0;
+            for (auto n=base+1;n<=base+4;++n) stream.write(reinterpret_cast<const char*>(&n),wide?8:4);
+            stream.close();
+            UniqueHandle handle(CreateFileW(memory.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
+            tasks::KernelDump dump;
+            Check(tasks::ReadKernelDump(handle.Get(),dump) && dump.code==code &&
+                  dump.parameters==std::array<std::uint64_t,4>{base+1,base+2,base+3,base+4},
+                  wide?"PAGEDU64 offsets":"PAGEDUMP offsets");
+        }
+        std::filesystem::remove(memory);
+        const auto log=root/"CBS.log";
+        {
+            std::ofstream cbs(log);
+            cbs<<"Cannot repair member file\n";
+            cbs.seekp(9*1024*1024);
+            cbs<<"[SR] Verify complete\n";
+        }
+        Check(tasks::SfcResult(log,0,L"found integrity violations")==tasks::SfcVerdict::Clean,"CBS tail takes precedence");
+        Check(tasks::SfcResult(log,std::filesystem::file_size(log),L"found integrity violations")==tasks::SfcVerdict::ViolationsFound,
+              "console fallback when no new log");
+        std::filesystem::remove(log);
+        for (auto name:{"Cache","Cache.old","Cache.old-123","Cache.old-keep"}) {
+            std::filesystem::create_directory(root/name);
+            std::ofstream(root/name/name)<<"test";
+        }
+        Check(tasks::MoveAside(root/"Cache") && std::filesystem::exists(root/"Cache.old"/"Cache") &&
+              !std::filesystem::exists(root/"Cache.old-123") && std::filesystem::exists(root/"Cache.old-keep"),
+              "one backup retained and unrelated directory spared");
+        Check(RemoveTree(root/"Cache.old") && RemoveTree(root/"Cache.old-keep"),"fixture cleanup");
         std::filesystem::remove(root);
     }
     if (mode == "--release") {

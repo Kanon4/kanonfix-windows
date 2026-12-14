@@ -42,7 +42,7 @@ try {
             'ui' { 'PASS pointer closes tray' }
             'release' { 'PASS release closes' }
             'sandbox-cleanup' { 'PASS guest cleanup result recorded' }
-            'routine' { 'PASS missing media or busy guard blocks DISM' }
+            'routine' { 'PASS missing media blocks DISM' }
             'servicing' { 'PASS servicing stop preserves child' }
             'fixtures' { 'PASS age filter preserves recent files' }
             'sandbox-services' { 'PASS services completed' }

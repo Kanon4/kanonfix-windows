@@ -4,6 +4,7 @@
 #include "platform/Handle.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <filesystem>
 #include <mutex>
@@ -58,6 +59,8 @@ public:
 
     bool Start(std::vector<std::size_t> selection);
     void Cancel() noexcept;
+    std::optional<TaskPrompt> TakePrompt();
+    void Answer(int choice);
 
     void SetAutoRepair(bool enabled) noexcept {
         const std::scoped_lock lock(mutex_);
@@ -90,6 +93,9 @@ private:
     std::uint64_t revision_ = 1;
     std::filesystem::path logPath_;
 
+    std::condition_variable answered_;
+    std::optional<TaskPrompt> prompt_;
+    std::optional<int> answer_;
     std::jthread worker_;
 };
 

@@ -352,17 +352,23 @@ void Console::StartRun(double now)
         plan += std::wstring(info.helpEnglish.begin(), info.helpEnglish.end()) + L"\n";
     }
     if (IsRoutineSelection()) {
-        plan = L"Routine repair\nCheck disk events, space, update failures and pending restarts. "
-               L"Delete user temp files older than 24 hours and flush DNS.\n\n"
-               L"إصلاح روتيني\nمراجعة أخطاء القرص والمساحة والتحديثات وإعادة التشغيل. "
-               L"حذف ملفات المستخدم المؤقتة الأقدم من يوم ومسح ذاكرة أسماء المواقع.\n";
+        plan = L"Routine repair / إصلاح روتيني\n";
+        for (auto i : selection) {
+            const auto label = catalog_[i].info.label;
+            plan += std::wstring(label.begin(), label.end()) + L"  ";
+        }
+        plan += L"\n\nChecks Windows, disks, devices, crashes and updates. Cleans temp files over 24 hours old "
+                L"and crash data including MEMORY.DMP over 30 days old. Flushes DNS, syncs time and updates and scans "
+                L"with Defender. Online tasks require a connection.\n"
+                L"فحص النظام والأقراص والأجهزة والأعطال والتحديثات. حذف المؤقت الأقدم من يوم وملفات الأعطال "
+                L"الأقدم من 30 يومًا. مسح ذاكرة أسماء المواقع وضبط الوقت وتحديث الحماية وفحص الجهاز.\n";
     }
     if (autoPlan) {
         changes = true;
-        plan += L"Auto-repair ON: scan first, then request a restore point and run DISM / SFC only for current corruption. "
-                L"Old crashes and unexpected shutdowns only generate advice. Use stable power.\n\n"
-                L"الإصلاح التلقائي مفعّل. بعد الفحص، لو فيه تلف حالي في ملفات ويندوز، هنطلب نقطة استعادة قبل الإصلاح. "
-                L"الأعطال القديمة والإغلاق المفاجئ للتنبيه فقط. اتأكد إن الكهرباء مستقرة.\n";
+        plan += L"\nAuto-repair may run DISM and SFC, schedule a Windows disk check on restart or offer drivers "
+                L"for approval. Repairs continue if restore point creation fails. Back up first and use stable power.\n"
+                L"الإصلاح التلقائي قد يصلح ملفات النظام ويجدول فحص القرص عند إعادة التشغيل ويعرض التعريفات للموافقة. "
+                L"الإصلاح يستمر حتى لو فشل إنشاء نقطة استعادة. احفظ نسخة احتياطية وتأكد من استقرار الكهرباء.\n";
     }
     if (changes && MessageBoxW(GetActiveWindow(), (plan + L"\nChanges may be permanent. Continue?").c_str(),
                                L"KanonFix - Review changes", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;

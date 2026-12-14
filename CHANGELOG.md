@@ -4,6 +4,30 @@ All notable changes to KanonFix are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in `src/app/Version.h`; it is stamped into the executable's file properties and shown in the right-click menu and at the top of every run log.
 
+## [2.4.0] - 2026-12-14
+
+### Fixed
+
+- Restore automatic disk repair for scan exit code 3 and connected drive errors within 30 days.
+- Restore driver update review for devices reporting problems.
+- Continue repairs after restore point failure and log a warning.
+- Limit SMART blocking to disk repair on failed or predicted failing drives and report unknown health as OK with UNKNOWN.
+- Defer only WinSxS cleanup for a pending restart and remove worker and recent event restrictions.
+- Schedule disk checks using fsutil and verify the volume dirty bit independently of display language.
+- Show owned dialogs on the UI thread and skip only the current driver on Cancel.
+- Suppress ISO prompts for automatic component repairs.
+- Log locked and inaccessible files without raising cleanup warnings.
+- Treat disk scan exit code 2 as OK and retain its details in the log.
+- Read 32-bit and 64-bit kernel dump codes and parameters alongside MDMP exceptions.
+- Prefer the latest CBS log data for SFC results and fall back to console output.
+
+### Changed
+
+- Restore the 17 routine selections with automatic repair enabled by default.
+- Retain only the most recent .old backup after resetting each Windows Update cache.
+- Include MEMORY.DMP in crash cleanup when older than 30 days.
+- Align the plan, help, documentation and regression tests with the restored behavior.
+
 ## [2.3.0] - 2026-12-14
 
 - Start with Routine repair selected. Keep full automatic scan and scan-only presets available from the context menu.

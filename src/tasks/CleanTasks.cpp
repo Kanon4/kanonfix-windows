@@ -31,8 +31,10 @@ CleanFilter OlderThan(std::chrono::hours age)
 
 TaskOutcome ReportCleaning(TaskContext& context, const CleanStats& stats)
 {
-    context.Finding(std::format(L"{} FILES / {} SKIPPED / {}", stats.filesDeleted, stats.filesSkipped, text::Widen(text::FormatBytes(stats.bytesFreed))));
-    if (stats.filesSkipped) return TaskOutcome::Warning(std::format("{} SKIPPED", stats.filesSkipped));
+    context.Finding(std::format(L"{} FILES / {}", stats.filesDeleted, text::Widen(text::FormatBytes(stats.bytesFreed))));
+    if (stats.filesSkipped) context.Log(std::format(L"{} locked or denied, {} errors, first error {}",
+        stats.filesSkipped - stats.errors, stats.errors, stats.firstError));
+    if (stats.errors) return TaskOutcome::Warning(std::format("{} ERRORS", stats.errors));
     return TaskOutcome::Ok(FreedSummary(stats.bytesFreed));
 }
 
@@ -66,27 +68,12 @@ TaskOutcome CleanWindowsTemp(TaskContext& context)
 
 TaskOutcome CleanUpdateCache(TaskContext& context)
 {
-    context.SetDetail("CHECKING UPDATES");
-    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
     context.SetDetail("CLEANING");
     auto filter = OlderThan(kOneDay);
-    auto nextCheck = GetTickCount64() + 1000;
-    auto state = servicing::State::Idle;
-    filter.shouldStop = [&] {
-        if (context.IsCancelled() || state != servicing::State::Idle) return true;
-        if (GetTickCount64() >= nextCheck) {
-            state = servicing::Inspect();
-            nextCheck = GetTickCount64() + 1000;
-        }
-        return state != servicing::State::Idle;
-    };
+    filter.shouldStop = [&] { return context.IsCancelled(); };
     const auto stats = DeleteContents(paths::WindowsDirectory() / L"SoftwareDistribution" / L"Download", filter);
-    const auto report = ReportCleaning(context, stats);
-    if (auto stop = servicing::Guard(context, state)) {
-        if (stats.filesDeleted && !context.IsCancelled()) return TaskOutcome::Warning("PARTIAL CLEAN");
-        return *stop;
-    }
-    return report;
+    if (context.IsCancelled()) return TaskOutcome::Cancelled();
+    return ReportCleaning(context, stats);
 }
 
 TaskOutcome CleanComponentStore(TaskContext& context)
@@ -144,6 +131,7 @@ TaskOutcome CleanCrashReports(TaskContext& context)
     }
     context.SetProgress(60);
 
+    stats += DeleteSingleFile(windows / L"MEMORY.DMP", kThirtyDays);
     CleanFilter oldDumps = OlderThan(kThirtyDays);
     oldDumps.accepts = [](std::wstring_view name) { return text::EndsWithInsensitive(name, L".dmp"); };
     stats += DeleteContents(windows / L"Minidump", oldDumps);
@@ -152,8 +140,6 @@ TaskOutcome CleanCrashReports(TaskContext& context)
 
 TaskOutcome CleanDeliveryOptimization(TaskContext& context)
 {
-    context.SetDetail("CHECKING UPDATES");
-    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
     const std::filesystem::path cache = DeliveryOptimizationCache();
     const std::uint64_t before = FolderSize(cache);
 

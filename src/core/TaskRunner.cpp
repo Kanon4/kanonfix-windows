@@ -78,6 +78,23 @@ public:
         ++runner_.revision_;
     }
 
+    bool Automatic() const override
+    {
+        const std::scoped_lock lock(runner_.mutex_);
+        return !background_ && runner_.state_.current && runner_.state_.addedByRepair[*runner_.state_.current];
+    }
+
+    int Ask(PromptKind kind, std::wstring text) override
+    {
+        std::unique_lock lock(runner_.mutex_);
+        if (background_ || IsCancelled()) return IDCANCEL;
+        runner_.answer_.reset();
+        runner_.prompt_.emplace(TaskPrompt{kind, std::move(text)});
+        runner_.answered_.wait(lock, [&] { return runner_.answer_.has_value() || IsCancelled(); });
+        runner_.prompt_.reset();
+        return IsCancelled() ? IDCANCEL : *runner_.answer_;
+    }
+
     bool FlushLog() override { return log_.Flush(); }
     void Log(std::wstring_view message) override { log_.Write(std::format(L"[{}] {}", label_, message)); }
 
@@ -156,8 +173,25 @@ void TaskRunner::Cancel() noexcept
 {
     const std::scoped_lock lock(mutex_);
     SetEvent(cancelEvent_.Get());
+    answered_.notify_all();
     state_.stopping = true;
     ++revision_;
+}
+
+std::optional<TaskPrompt> TaskRunner::TakePrompt()
+{
+    const std::scoped_lock lock(mutex_);
+    if (state_.stopping || !prompt_) return {};
+    auto pending = std::move(prompt_);
+    prompt_.reset();
+    return pending;
+}
+
+void TaskRunner::Answer(int choice)
+{
+    const std::scoped_lock lock(mutex_);
+    answer_ = choice;
+    answered_.notify_one();
 }
 
 RunSnapshot TaskRunner::Snapshot() const
@@ -196,9 +230,6 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     std::set<std::size_t> pending(selection.begin(), selection.end());
 
     const auto smart = FindTask("SMART");
-    const auto restore = FindTask(kSafetyTask);
-    bool requirePoint = restore && pending.contains(*restore);
-    bool protectedRun = false;
     bool driveWarning = false;
     bool diskEvents = false;
     bool crashes = false, shutdowns = false;
@@ -219,7 +250,6 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
         }));
     }
     bool storageRisk = false;
-    bool componentFailed = false;
     for (std::size_t step = 0; !pending.empty(); ++step) {
         const std::size_t index = smart && pending.contains(*smart) ? *smart : *pending.begin();
         pending.erase(index);
@@ -246,20 +276,14 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
             queryTime = result.second;
         } else if (!IsCheck(task.info) && (log.Path().empty() || !log.Flush())) {
             outcome = TaskOutcome::Skipped("NO RUN LOG");
-        } else if (storageRisk) {
+        } else if (storageRisk && label == "DISK FIX") {
             outcome = TaskOutcome::Skipped("BACK UP FIRST");
-        } else if (automatic && (driveWarning || diskEvents || componentBlocked || rebootPending)) {
-            outcome = TaskOutcome::Skipped("REVIEW FIRST");
-        } else if ((automatic || requirePoint) && label != kSafetyTask && !IsCheck(task.info) && !protectedRun) {
-            outcome = TaskOutcome::Skipped("NO RESTORE");
-        } else if (label == "SFC FIX" && componentFailed) {
-            outcome = TaskOutcome::Skipped("DISM FAILED");
         } else {
             outcome = RunTask(task, context);
         }
-        if (label == kSafetyTask) {
-            requirePoint = true;
-            protectedRun = outcome.status == TaskStatus::Ok;
+        if (label == kSafetyTask && outcome.status != TaskStatus::Ok && outcome.status != TaskStatus::Cancelled) {
+            context.Log(L"WARNING: restore point unavailable. Continuing without a new restore point.");
+            outcome = TaskOutcome::Warning(outcome.summary, outcome.restartRequired);
         }
         if (label == "SMART") {
             storageRisk = outcome.summary == "BACKUP NOW";
@@ -289,7 +313,6 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
             const std::scoped_lock lock(mutex_);
             state_.durationMs[index] = queries.contains(index) ? queryTime : GetTickCount64() - begin;
         }
-        if (label == "DISM FIX") componentFailed = outcome.status != TaskStatus::Ok;
         log.Write(std::format(L"[{}] {} {}", text::Widen(task.info.label), text::Widen(StatusName(outcome.status)),
                               text::Widen(outcome.summary)));
         FinishTask(index, outcome);
@@ -307,7 +330,7 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     std::unique_lock lock(mutex_);
     ++revision_;
     state_.elapsedMs = GetTickCount64() - state_.startedAt;
-    if (storageRisk) state_.advice = "BACK UP NOW - REPAIRS PAUSED";
+    if (storageRisk) state_.advice = "BACK UP NOW - DISK FIX PAUSED";
     else if ((driveWarning || diskEvents) && crashes) state_.advice = "CHECK STORAGE BEFORE CRASH REPAIR";
     else if (driveWarning || diskEvents) state_.advice = "REVIEW DRIVE HEALTH AND LOG";
     else if (rebootPending || state_.restartRequired) state_.advice = "RESTART THEN SCAN AGAIN";

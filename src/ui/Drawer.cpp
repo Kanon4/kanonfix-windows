@@ -217,8 +217,10 @@ void Console::RenderDrawer(Canvas &canvas) const {
                     note = "RECOVERY OR MOUNTED ISO";
                     break;
                 }
-                if (!catalog_[i].info.repairs.front().empty())
-                    note = runner_.AutoRepair() ? "AUTO: RESTORE / DISM / SFC" : "AUTO REPAIR OFF";
+                if (!catalog_[i].info.repairs.front().empty()) {
+                    if (IsRoutineSelection()) note = runner_.AutoRepair() ? "ROUTINE REPAIR / AUTO ON" : "ROUTINE REPAIR / AUTO OFF";
+                    else note = runner_.AutoRepair() ? "AUTO REPAIR ON" : "AUTO REPAIR OFF";
+                }
             }
         } else if (tab_ == 2) {
             note = std::format("{} FAIL / {} WARN / {:02}:{:02}", snapshot_.failures, snapshot_.warnings,

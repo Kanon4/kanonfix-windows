@@ -125,12 +125,12 @@ inline Guide Shutdown(unsigned count)
 inline Guide Other(std::string_view label, const TaskOutcome& result)
 {
     auto make=[&](const char* en,const wchar_t* ar) {return Guide{std::string(label), result.summary, en, ar};};
-    if (result.summary=="NO RESTORE" || label=="RESTORE")
-        return make("Restore point unavailable. Check System Protection before trying repairs again.",
-                    L"تعذر تأكيد نقطة الاستعادة. راجع حماية النظام قبل إعادة محاولة الإصلاح.");
-    if (result.summary=="REVIEW FIRST" || result.summary=="BACK UP FIRST")
-        return make("Auto repair paused. Review disk and system checks and restart flags before retrying.",
-                    L"الإصلاح التلقائي متوقف. راجع حالة القرص والنظام وطلبات إعادة التشغيل قبل المحاولة.");
+    if (label=="RESTORE")
+        return make("No new restore point. Repairs continue. Check System Protection and back up your files.",
+                    L"تعذر إنشاء نقطة استعادة جديدة. الإصلاح مستمر. راجع حماية النظام واحفظ نسخة احتياطية.");
+    if (result.summary=="BACK UP FIRST")
+        return make("Disk repair skipped. Back up your data before servicing the failing drive.",
+                    L"تم تخطي إصلاح القرص. انسخ بياناتك احتياطيًا قبل صيانة القرص.");
     if (result.restartRequired)
         return make("Windows needs a restart. Save your work and restart on stable power. Scan again.",
                     L"مطلوب إعادة تشغيل. احفظ شغلك وأعد التشغيل مع استقرار الكهرباء ثم افحص تاني.");

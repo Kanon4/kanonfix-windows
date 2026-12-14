@@ -95,7 +95,7 @@ UniqueHandle OpenRoot(const std::filesystem::path& folder, ACCESS_MASK access)
     return current;
 }
 
-std::vector<Entry> ListFolder(HANDLE folder)
+std::vector<Entry> ListFolder(HANDLE folder, CleanStats* stats = nullptr)
 {
     std::vector<Entry> entries;
     std::vector<std::byte> buffer(64 * 1024);
@@ -116,6 +116,8 @@ std::vector<Entry> ListFolder(HANDLE folder)
             offset += info->NextEntryOffset;
         }
     }
+    const DWORD error = GetLastError();
+    if (stats && error != ERROR_NO_MORE_FILES) stats->RecordSkip(error);
     return entries;
 }
 
@@ -148,8 +150,8 @@ bool IsOldEnough(std::uint64_t time, std::chrono::hours minimumAge) noexcept
 
 void CleanFolder(HANDLE folder, const CleanFilter& filter, CleanStats& stats, unsigned depth = 0)
 {
-    if (depth >= 96) { ++stats.filesSkipped; return; }
-    for (const Entry& entry : ListFolder(folder)) {
+    if (depth >= 96) { stats.RecordSkip(ERROR_DIRECTORY); return; }
+    for (const Entry& entry : ListFolder(folder, &stats)) {
         if (filter.shouldStop && filter.shouldStop()) return;
         if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) {
             continue;
@@ -158,7 +160,7 @@ void CleanFolder(HANDLE folder, const CleanFilter& filter, CleanStats& stats, un
             if (const UniqueHandle child = OpenChild(folder, entry.name, FILE_LIST_DIRECTORY, Kind::Folder)) {
                 CleanFolder(child.Get(), filter, stats, depth + 1);
             } else {
-                ++stats.filesSkipped;
+                stats.RecordSkip(GetLastError());
             }
             if (filter.shouldStop && filter.shouldStop()) return;
             if (IsOldEnough(entry.created, filter.minimumAge)) {
@@ -176,7 +178,7 @@ void CleanFolder(HANDLE folder, const CleanFilter& filter, CleanStats& stats, un
             stats.bytesFreed += entry.size;
             ++stats.filesDeleted;
         } else {
-            ++stats.filesSkipped;
+            stats.RecordSkip(GetLastError());
         }
     }
 }
@@ -200,11 +202,22 @@ std::uint64_t MeasureFolder(HANDLE folder, unsigned depth = 0)
 
 }
 
+void CleanStats::RecordSkip(std::uint32_t code) noexcept
+{
+    if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) return;
+    ++filesSkipped;
+    if (code == ERROR_SHARING_VIOLATION || code == ERROR_ACCESS_DENIED || code == ERROR_LOCK_VIOLATION) return;
+    ++errors;
+    if (!firstError) firstError = code;
+}
+
 CleanStats& CleanStats::operator+=(const CleanStats& other) noexcept
 {
     bytesFreed += other.bytesFreed;
     filesDeleted += other.filesDeleted;
     filesSkipped += other.filesSkipped;
+    errors += other.errors;
+    if (!firstError) firstError = other.firstError;
     return *this;
 }
 
@@ -214,21 +227,31 @@ CleanStats DeleteContents(const std::filesystem::path& folder, const CleanFilter
     if (const UniqueHandle root = OpenRoot(folder, 0)) {
         CleanFolder(root.Get(), filter, stats);
     } else if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {
-        ++stats.filesSkipped;
+        stats.RecordSkip(GetLastError());
     }
     return stats;
 }
 
-CleanStats DeleteSingleFile(const std::filesystem::path& file)
+CleanStats DeleteSingleFile(const std::filesystem::path& file, std::chrono::hours minimumAge)
 {
     CleanStats stats;
     const UniqueHandle parent = OpenRoot(file.parent_path(), 0);
     if (!parent) {
+        stats.RecordSkip(GetLastError());
         return stats;
     }
     const UniqueHandle handle = OpenChild(parent.Get(), file.filename().wstring(), DELETE, Kind::File);
     if (!handle) {
+        stats.RecordSkip(GetLastError());
         return stats;
+    }
+    if (minimumAge.count()) {
+        FILE_BASIC_INFO basic{};
+        if (!GetFileInformationByHandleEx(handle.Get(), FileBasicInfo, &basic, sizeof(basic))) {
+            stats.RecordSkip(GetLastError());
+            return stats;
+        }
+        if (!IsOldEnough(static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart), minimumAge)) return stats;
     }
     FILE_STANDARD_INFO info{};
     GetFileInformationByHandleEx(handle.Get(), FileStandardInfo, &info, sizeof(info));
@@ -236,7 +259,7 @@ CleanStats DeleteSingleFile(const std::filesystem::path& file)
         stats.bytesFreed = static_cast<std::uint64_t>(info.EndOfFile.QuadPart);
         stats.filesDeleted = 1;
     } else {
-        stats.filesSkipped = 1;
+        stats.RecordSkip(GetLastError());
     }
     return stats;
 }

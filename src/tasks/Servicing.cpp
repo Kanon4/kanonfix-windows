@@ -1,9 +1,5 @@
 #include "tasks/Servicing.h"
 #include "platform/EventLog.h"
-#include "platform/Handle.h"
-#include <tlhelp32.h>
-#include <wuapi.h>
-#include <wrl/client.h>
 #include <format>
 #include <cwchar>
 #include <map>
@@ -78,6 +74,7 @@ Guide Error(DWORD code)
 
 State Inspect()
 {
+    bool unknown = false;
     for (auto path : {LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending)",
                       LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired)"}) {
         HKEY key{};
@@ -86,71 +83,21 @@ State Inspect()
             RegCloseKey(key);
             return State::Restart;
         }
-        if (rc != ERROR_FILE_NOT_FOUND && rc != ERROR_PATH_NOT_FOUND) return State::Unknown;
+        if (rc != ERROR_FILE_NOT_FOUND && rc != ERROR_PATH_NOT_FOUND) unknown = true;
     }
-    Microsoft::WRL::ComPtr<IUpdateSession> session;
-    Microsoft::WRL::ComPtr<IUpdateInstaller> installer;
-    VARIANT_BOOL busy{};
-    if (FAILED(CoCreateInstance(__uuidof(UpdateSession), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&session))) ||
-        FAILED(session->CreateUpdateInstaller(&installer)) || FAILED(installer->get_IsBusy(&busy))) return State::Unknown;
-    if (busy) return State::Installer;
-
-    UniqueHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    PROCESSENTRY32W item{};
-    item.dwSize = sizeof(item);
-    if (!snapshot || !Process32FirstW(snapshot.Get(), &item)) return State::Unknown;
-    do {
-        for (auto name : {L"dism.exe", L"DismHost.exe", L"TiWorker.exe", L"MoUsoCoreWorker.exe", L"sfc.exe"})
-            if (_wcsicmp(item.szExeFile, name) == 0) return State::Worker;
-    } while (Process32NextW(snapshot.Get(), &item));
-    if (GetLastError() != ERROR_NO_MORE_FILES) return State::Unknown;
-
-    try {
-        const auto events = QueryEvents(L"System",
-            L"*[System[Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and "
-            L"(EventID=44 or EventID=43 or EventID=20) and TimeCreated[timediff(@SystemTime)<=3600000]]]", 1);
-        return events.empty() ? State::Idle : State::Recent;
-    } catch (...) {
-        return State::Unknown;
-    }
+    return unknown ? State::Unknown : State::Idle;
 }
 
 std::optional<TaskOutcome> Guard(TaskContext& context, State state)
 {
     if (context.IsCancelled()) return TaskOutcome::Cancelled();
-    if (state == State::Idle) return {};
-    Guide guide{"UPDATE BUSY", "CLEANUP DEFERRED", "Windows may be servicing files. Wait for Windows Update to finish, then retry.",
-                L"قد تكون صيانة ويندوز جارية. انتظر انتهاء التحديثات ثم أعد المحاولة."};
-    switch (state) {
-    case State::Unknown:
-        guide = {"STATE UNKNOWN", "UPDATE CHECK UNAVAILABLE", "Cannot verify update status. Check Windows Update before retrying.",
-                 L"تعذر التأكد من حالة التحديثات. راجع تحديثات ويندوز قبل إعادة المحاولة."};
-        break;
-    case State::Restart:
-        guide = {"RESTART PENDING", "WINDOWS UPDATE", "Let updates finish. Save your work and restart when Windows asks.",
-                 L"إعادة التشغيل معلقة. انتظر انتهاء التحديثات واحفظ عملك وأعد التشغيل عند طلب ويندوز."};
-        break;
-    case State::Recent:
-        guide = {"RECENT UPDATE", "UPDATE IN THE LAST HOUR", "Check Update history. Retry after an hour without update activity.",
-                 L"رُصد نشاط تحديث خلال آخر ساعة. راجع سجل التحديثات وأعد المحاولة بعد ساعة دون نشاط."};
-        break;
-    case State::Worker: guide.title = "WORKER PRESENT"; break;
-    default: break;
-    }
-    context.Explain(guide);
-    try {
-        const auto errors = QueryEvents(L"System",
-            L"*[System[Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and EventID=20 and "
-            L"TimeCreated[timediff(@SystemTime)<=3600000]]]", 1);
-        if (!errors.empty()) {
-            const auto& entry = errors.front();
-            context.Log(entry.time + L" " + entry.message);
-            context.Explain(Error(Code(entry.firstValue, entry.message)));
-        }
-    } catch (...) {
-        context.Log(L"Recent Windows Update errors unavailable");
-    }
+    if (state != State::Restart) return {};
+    context.Explain({"RESTART PENDING", "WINSXS DEFERRED",
+                     "Finish Windows Update and restart before cleaning the component store.",
+                     L"أكمل تحديث ويندوز وأعد التشغيل قبل تنظيف مخزن المكونات."});
     context.FlushLog();
-    return TaskOutcome::Skipped(guide.title);
+    auto result = TaskOutcome::Skipped("RESTART PENDING");
+    result.restartRequired = true;
+    return result;
 }
 }

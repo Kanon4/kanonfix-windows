@@ -13,6 +13,10 @@ struct CleanStats {
     std::uint32_t filesDeleted = 0;
     std::uint32_t filesSkipped = 0;
 
+    std::uint32_t errors = 0;
+    std::uint32_t firstError = 0;
+    void RecordSkip(std::uint32_t code) noexcept;
+
     CleanStats& operator+=(const CleanStats& other) noexcept;
 };
 
@@ -23,7 +27,7 @@ struct CleanFilter {
 };
 
 CleanStats DeleteContents(const std::filesystem::path& folder, const CleanFilter& filter = {});
-CleanStats DeleteSingleFile(const std::filesystem::path& file);
+CleanStats DeleteSingleFile(const std::filesystem::path& file, std::chrono::hours minimumAge = {});
 bool RemoveTree(const std::filesystem::path& folder);
 [[nodiscard]] std::uint64_t FolderSize(const std::filesystem::path& folder);
 

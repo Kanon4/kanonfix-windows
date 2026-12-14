@@ -114,6 +114,20 @@ TaskOutcome Downloads(TaskContext &c) {
     return partial ? TaskOutcome::Warning("PARTIAL SCAN") : TaskOutcome::Ok(std::format("{} MATCHES", duplicates));
 }
 
+bool ReadKernelDump(HANDLE file, KernelDump& dump)
+{
+    std::array<char, 8> signature{};
+    if (!ReadAt(file, 0, signature)) return false;
+    const std::string_view magic(signature.data(), signature.size());
+    if (magic == "PAGEDU64")
+        return ReadAt(file, 0x38, dump.code) && ReadAt(file, 0x40, dump.parameters);
+    if (magic != "PAGEDUMP") return false;
+    std::array<DWORD, 4> parameters{};
+    if (!ReadAt(file, 0x28, dump.code) || !ReadAt(file, 0x2C, parameters)) return false;
+    std::ranges::copy(parameters, dump.parameters.begin());
+    return true;
+}
+
 TaskOutcome Dumps(TaskContext &c) {
     const auto path = paths::WindowsDirectory() / L"Minidump";
     if (!paths::Exists(path))
@@ -130,6 +144,14 @@ TaskOutcome Dumps(TaskContext &c) {
             return TaskOutcome::Warning("SCAN LIMIT");
         UniqueHandle file(CreateFileW(entry.path().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                       FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        KernelDump kernel;
+        if (file && ReadKernelDump(file.Get(), kernel)) {
+            const auto& p = kernel.parameters;
+            c.Finding(std::format(L"BUGCHECK 0x{:08X} 0x{:X} 0x{:X} 0x{:X} 0x{:X} {}",
+                                  kernel.code, p[0], p[1], p[2], p[3], entry.path().filename().wstring()));
+            ++parsed;
+            continue;
+        }
         MINIDUMP_HEADER header{};
         if (!file || !ReadAt(file.Get(), 0, header) || header.Signature != MINIDUMP_SIGNATURE || header.NumberOfStreams > 512 ||
             header.StreamDirectoryRva > 64 * mb)
@@ -153,7 +175,7 @@ TaskOutcome Dumps(TaskContext &c) {
         c.Finding(L"USE BSOD FOR KERNEL STOP CODES");
         return TaskOutcome::Warning("PARTIAL DUMPS");
     }
-    return TaskOutcome::Ok(std::format("{} MDMP", parsed));
+    return TaskOutcome::Ok(std::format("{} DUMPS", parsed));
 }
 
 TaskOutcome PowerPlan(TaskContext &c) {

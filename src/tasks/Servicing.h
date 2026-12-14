@@ -4,7 +4,7 @@
 #include "platform/EventLog.h"
 
 namespace kf::servicing {
-enum class State { Idle, Restart, Installer, Worker, Recent, Unknown };
+enum class State { Idle, Restart, Unknown };
 State Inspect();
 struct UpdateIssue {
     EventEntry event;

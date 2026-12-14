@@ -254,14 +254,41 @@ TaskOutcome ScanSystemDrive(TaskContext& context)
     case 0:
         return TaskOutcome::Ok("NO PROBLEMS");
     case 2:
-        return TaskOutcome::Warning("CHECK LOG");
+        context.Log(L"CHKDSK exit 2: cleanup performed or deferred without /f. See tool output above.");
+        return TaskOutcome::Ok("CHECK LOG");
     case 1:
         return TaskOutcome::Ok("FIXED ONLINE");
     case 3:
-        return TaskOutcome::Warning("NEEDS REVIEW");
+        return TaskOutcome::Warning("NEEDS REVIEW").WithRepair();
     default:
         return TaskOutcome::Failed("CHKDSK ERROR");
     }
+}
+
+static bool PredictsFailure(IWbemClassObject* disk)
+{
+    // MSFT_PhysicalDisk.OperationalStatus is an array of CIM uint16 values. 5 = Predictive Failure.
+    VARIANT status{};
+    if (FAILED(disk->Get(L"OperationalStatus", 0, &status, nullptr, nullptr))) return false;
+    bool predicted = false;
+    const auto type = status.vt & VT_TYPEMASK;
+    if ((status.vt & VT_ARRAY) && !(status.vt & VT_BYREF) && status.parray &&
+        (type == VT_I4 || type == VT_UI4 || type == VT_I2 || type == VT_UI2) && SafeArrayGetDim(status.parray) == 1) {
+        LONG first{}, last{};
+        if (SUCCEEDED(SafeArrayGetLBound(status.parray, 1, &first)) &&
+            SUCCEEDED(SafeArrayGetUBound(status.parray, 1, &last))) {
+            for (LONG i = first; i <= last; ++i) {
+                ULONG code{};
+                if (SUCCEEDED(SafeArrayGetElement(status.parray, &i, &code)) && code == 5) {
+                    predicted = true;
+                    break;
+                }
+                if (i == last) break;
+            }
+        }
+    }
+    VariantClear(&status);
+    return predicted;
 }
 
 TaskOutcome ReadDriveHealth(TaskContext& context)
@@ -278,7 +305,7 @@ TaskOutcome ReadDriveHealth(TaskContext& context)
         return TaskOutcome::Warning("NO DRIVES");
     }
 
-    std::size_t healthy = 0;
+    std::size_t healthy = 0, unknown = 0;
     std::size_t warnings = 0;
     std::size_t failing = 0;
     for (std::size_t index = 0; index < disks.size(); ++index) {
@@ -291,9 +318,13 @@ TaskOutcome ReadDriveHealth(TaskContext& context)
 
         context.Finding(std::format(L"DISK {} {} / {} C / WEAR {}%", index + 1, HealthName(health), Shown(counters.temperature), Shown(counters.wear)));
         if (counters.hours) context.Finding(std::format(L"POWER ON {} HOURS", *counters.hours));
-        if (health == kHealthUnhealthy) {
+        const bool predicted = PredictsFailure(disk);
+        if (health == kHealthUnhealthy || predicted) {
+            if (predicted) context.Log(L"SMART predicted failure");
             ++failing;
-        } else if (health != kHealthy || counters.wear.value_or(0) >= kWornOutPercent) {
+        } else if (health != kHealthy && health != kHealthWarning) {
+            ++unknown;
+        } else if (health == kHealthWarning || counters.wear.value_or(0) >= kWornOutPercent) {
             ++warnings;
         } else {
             ++healthy;
@@ -308,6 +339,7 @@ TaskOutcome ReadDriveHealth(TaskContext& context)
     if (warnings > 0) {
         return TaskOutcome::Warning(std::format("{} DRIVE WARN", warnings));
     }
+    if (unknown) return TaskOutcome::Ok(std::format("{} UNKNOWN", unknown));
     return TaskOutcome::Ok(std::format("{} DRIVES OK", healthy));
 }
 
@@ -340,7 +372,7 @@ TaskOutcome ReviewDiskEvents(TaskContext& context)
                     L"Run chkdsk X: /f on it the next time you plug it in.");
         return TaskOutcome::Warning("REMOVED DISK");
     }
-    return TaskOutcome::Warning(std::format("{} DISK ERRORS", onConnected));
+    return TaskOutcome::Warning(std::format("{} DISK ERRORS", onConnected)).WithRepair();
 }
 
 TaskOutcome ReviewDrivers(TaskContext& context)
@@ -375,7 +407,7 @@ TaskOutcome ReviewDrivers(TaskContext& context)
     if (disabled > 0) {
         context.Log(std::format(L"{} device(s) are disabled by the user", disabled));
     }
-    return problems == 0 ? TaskOutcome::Ok("ALL WORKING") : TaskOutcome::Warning(std::format("{} DEVICE ERR", problems));
+    return problems == 0 ? TaskOutcome::Ok("ALL WORKING") : TaskOutcome::Warning(std::format("{} DEVICE ERR", problems)).WithRepair();
 }
 
 TaskOutcome ReviewCrashes(TaskContext& context)

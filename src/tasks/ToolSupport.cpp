@@ -50,19 +50,19 @@ std::string ReadFrom(const std::filesystem::path& path, std::uint64_t offset)
 {
     const UniqueHandle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                         nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    constexpr std::uint64_t limit = 8ULL * 1024 * 1024;
+    LARGE_INTEGER size{};
+    if (!file || !GetFileSizeEx(file.Get(), &size)) return {};
+    const auto end = static_cast<std::uint64_t>(size.QuadPart);
+    if (end < offset) offset = 0; // CBS rotated while SFC was running.
+    if (end - offset > limit) offset = end - limit;
     LARGE_INTEGER position{};
     position.QuadPart = static_cast<LONGLONG>(offset);
-    if (!file || !SetFilePointerEx(file.Get(), position, nullptr, FILE_BEGIN)) {
-        return {};
-    }
-
-    std::string content;
-    std::string buffer(64 * 1024, '\0');
+    if (!SetFilePointerEx(file.Get(), position, nullptr, FILE_BEGIN)) return {};
+    std::string content(static_cast<size_t>(end - offset), '\0');
     DWORD read = 0;
-    while (ReadFile(file.Get(), buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) && read > 0) {
-        if (content.size() + read > 8 * 1024 * 1024) return {};
-        content.append(buffer.data(), read);
-    }
+    if (!ReadFile(file.Get(), content.data(), static_cast<DWORD>(content.size()), &read, nullptr)) return {};
+    content.resize(read);
     return content;
 }
 
@@ -119,6 +119,12 @@ std::filesystem::path ComponentLogPath()
     return paths::WindowsDirectory() / L"Logs" / L"CBS" / L"CBS.log";
 }
 
+SfcVerdict SfcResult(const std::filesystem::path& log, std::uint64_t start, std::wstring_view output)
+{
+    const auto verdict = ClassifyComponentLog(ReadFrom(log, start));
+    return verdict == SfcVerdict::Unknown ? ClassifySfcOutput(output) : verdict;
+}
+
 SfcRun RunSystemFileChecker(TaskContext& context, std::wstring_view argument)
 {
     const std::filesystem::path log = ComponentLogPath();
@@ -130,11 +136,7 @@ SfcRun RunSystemFileChecker(TaskContext& context, std::wstring_view argument)
         return run;
     }
 
-    const std::uint64_t logEnd = FileLength(log);
-    run.verdict = ClassifySfcOutput(run.process.output);
-    if (run.verdict == SfcVerdict::Unknown) {
-        run.verdict = ClassifyComponentLog(ReadFrom(log, logEnd >= logStart ? logStart : 0));
-    }
+    run.verdict = SfcResult(log, logStart, run.process.output);
     return run;
 }
 

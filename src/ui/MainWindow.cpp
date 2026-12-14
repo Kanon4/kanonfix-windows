@@ -8,6 +8,8 @@
 #include "ui/Sprites.h"
 
 #include <windowsx.h>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
 
 #include <algorithm>
 #include <filesystem>
@@ -245,8 +247,47 @@ void MainWindow::ApplyScale(UINT dpi)
                               CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
 }
 
+static int ShowTaskPrompt(HWND owner, const TaskPrompt& request)
+{
+    if (request.kind == PromptKind::Driver)
+        return MessageBoxW(owner, request.text.c_str(), L"KanonFix - Driver review",
+                           MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION);
+    if (request.kind == PromptKind::Iso)
+        return MessageBoxW(owner, request.text.c_str(), L"KanonFix - Confirm source",
+                           MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING);
+    const TASKDIALOG_BUTTON choices[] = {
+        {kRecoveryChoice, L"Windows 11 Recovery  /  استرداد ويندوز\n"
+                   L"Open Settings. Under Fix problems using Windows Update, select Reinstall now to keep apps, files and settings. Avoid Reset PC.\n"
+                   L"اختر إعادة التثبيت الآن من إصلاح المشكلات باستخدام تحديث ويندوز. تجنب إعادة ضبط الكمبيوتر."},
+        {kMediaChoice, L"Use a mounted ISO  /  إصلاح من نسخة محلية\n"
+                L"Run DISM with a matching Windows image instead of downloading repair files.\n"
+                L"استخدم نسخة رسمية مطابقة ومركبة كمصدر للإصلاح."}
+    };
+    const auto prompt = request.text +
+        L"Back up files, use stable power and wait for updates to finish. Recovery needs internet.\n"
+        L"احفظ نسخة احتياطية وانتظر استقرار الكهرباء وانتهاء التحديثات. الاسترداد يحتاج إنترنت.";
+    TASKDIALOGCONFIG config{};
+    config.hwndParent = owner;
+    config.cbSize = sizeof(config);
+    config.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
+    config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    config.pszWindowTitle = L"KanonFix - Windows Update Repair";
+    config.pszMainInstruction = L"Choose a repair method  /  اختر طريقة الإصلاح";
+    config.pszContent = prompt.c_str();
+    config.cButtons = 2;
+    config.pButtons = choices;
+    config.nDefaultButton = IDCANCEL;
+    int choice = IDCANCEL;
+    if (FAILED(TaskDialogIndirect(&config, &choice, nullptr, nullptr))) return 0;
+    return choice;
+}
+
 void MainWindow::Frame()
 {
+    if (auto request = runner_.TakePrompt()) {
+        if (IsIconic(window_)) ShowWindow(window_, SW_RESTORE);
+        runner_.Answer(ShowTaskPrompt(window_, *request));
+    }
     const double now = Now();
     const bool hidden = IsIconic(window_);
     const UINT interval = hidden ? 250 : (console_.IsBusy() || console_.Animating() ? kFrameMilliseconds : 42);

@@ -35,10 +35,20 @@ struct Guide {
     std::wstring arabic;
 };
 
+enum class PromptKind { Driver, Iso, UpdateRepair };
+inline constexpr int kRecoveryChoice = 101;
+inline constexpr int kMediaChoice = 102;
+struct TaskPrompt {
+    PromptKind kind;
+    std::wstring text;
+};
+
 class TaskContext {
 public:
     virtual ~TaskContext() = default;
 
+    virtual int Ask(PromptKind, std::wstring) { return IDCANCEL; }
+    virtual bool Automatic() const { return false; }
     virtual void SetProgress(int percent) = 0;
     virtual void SetDetail(std::string_view detail) = 0;
     virtual void Explain(Guide) {}

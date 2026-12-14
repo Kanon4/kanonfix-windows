@@ -12,8 +12,7 @@
 
 #include <Windows.h>
 #include <SRRestorePtAPI.h>
-#include <commctrl.h>
-#pragma comment(lib, "comctl32.lib")
+#include <winioctl.h>
 #include <TlHelp32.h>
 
 #include <algorithm>
@@ -33,7 +32,6 @@ namespace kf::tasks {
 namespace {
 
 constexpr wchar_t kCurrentVersionKey[] = LR"(SOFTWARE\Microsoft\Windows NT\CurrentVersion)";
-constexpr wchar_t kSessionManagerKey[] = LR"(SYSTEM\CurrentControlSet\Control\Session Manager)";
 constexpr std::wstring_view kUpdateServices[] = {L"wuauserv", L"bits", L"cryptsvc"};
 
 std::wstring ReadRegistryText(const wchar_t* subKey, const wchar_t* value, DWORD type)
@@ -51,12 +49,6 @@ std::wstring ReadRegistryText(const wchar_t* subKey, const wchar_t* value, DWORD
     }
     std::ranges::replace(text, L'\0', L' ');
     return text;
-}
-
-bool IsDiskCheckScheduled(const std::wstring& drive)
-{
-    const std::wstring bootExecute = ReadRegistryText(kSessionManagerKey, L"BootExecute", RRF_RT_REG_MULTI_SZ);
-    return text::ContainsInsensitive(bootExecute, LR"(\??\)" + drive);
 }
 
 struct InstallImage {
@@ -122,20 +114,6 @@ bool ExportRepairDetails(const std::filesystem::path& destination)
         output << pending << '\n';
     }
     return output.good();
-}
-
-bool MoveAside(const std::filesystem::path& folder)
-{
-    if (!paths::Exists(folder)) {
-        return true;
-    }
-    std::filesystem::path target = folder;
-    target += L".old";
-    if (paths::Exists(target)) {
-        target = folder;
-        target += std::format(L".old-{}", GetTickCount64());
-    }
-    return MoveFileExW(folder.c_str(), target.c_str(), 0) != FALSE;
 }
 
 std::size_t CloseExplorer()
@@ -241,7 +219,7 @@ TaskOutcome CreateRestorePoint(TaskContext& context)
     return TaskOutcome::Ok("POINT READY");
 }
 
-static TaskOutcome RepairFromMedia(TaskContext& context, bool guarded)
+static TaskOutcome RepairFromMedia(TaskContext& context)
 {
     context.SetDetail("LOOKING FOR ISO");
     const auto image = FindInstallImage(ReadRegistryText(kCurrentVersionKey, L"EditionID", RRF_RT_REG_SZ));
@@ -254,12 +232,8 @@ static TaskOutcome RepairFromMedia(TaskContext& context, bool guarded)
     }
 
     const auto question = L"Confirm trusted Windows media with the correct language and current patch level.\n" + image->path;
-    if (MessageBoxW(nullptr, question.c_str(), L"KanonFix - Confirm source",
-                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND) != IDYES || context.IsCancelled())
+    if (context.Ask(PromptKind::Iso, question) != IDYES || context.IsCancelled())
         return TaskOutcome::Skipped("NO SOURCE");
-    if (guarded) {
-        if (auto stop = servicing::Guard(context, servicing::Inspect())) return *stop;
-    }
     context.SetDetail("ISO SOURCE");
     context.SetProgress(0);
     const std::wstring source = std::format(L"{}:{}:{}", image->compressed ? L"esd" : L"wim", image->path, image->index);
@@ -307,41 +281,18 @@ TaskOutcome UpdateRepair(TaskContext& context)
     }
     if (context.IsCancelled()) return TaskOutcome::Cancelled();
     context.SetDetail("CHOOSE REPAIR");
-    constexpr int recovery = 101, media = 102;
-    const TASKDIALOG_BUTTON choices[] = {
-        {recovery, L"Windows 11 Recovery  /  استرداد ويندوز\n"
-                   L"Open Settings. Under Fix problems using Windows Update, select Reinstall now to keep apps, files and settings. Avoid Reset PC.\n"
-                   L"اختر إعادة التثبيت الآن من إصلاح المشكلات باستخدام تحديث ويندوز. تجنب إعادة ضبط الكمبيوتر."},
-        {media, L"Use a mounted ISO  /  إصلاح من نسخة محلية\n"
-                L"Run DISM with a matching Windows image instead of downloading repair files.\n"
-                L"استخدم نسخة رسمية مطابقة ومركبة كمصدر للإصلاح."}
-    };
-    const auto prompt = intro +
-        L"Back up files, use stable power and wait for updates to finish. Recovery needs internet.\n"
-        L"احفظ نسخة احتياطية وانتظر استقرار الكهرباء وانتهاء التحديثات. الاسترداد يحتاج إنترنت.";
-    TASKDIALOGCONFIG config{};
-    config.cbSize = sizeof(config);
-    config.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
-    config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-    config.pszWindowTitle = L"KanonFix - Windows Update Repair";
-    config.pszMainInstruction = L"Choose a repair method  /  اختر طريقة الإصلاح";
-    config.pszContent = prompt.c_str();
-    config.cButtons = 2;
-    config.pButtons = choices;
-    config.nDefaultButton = IDCANCEL;
-    int choice = IDCANCEL;
-    if (FAILED(TaskDialogIndirect(&config, &choice, nullptr, nullptr))) return TaskOutcome::Failed("DIALOG ERROR");
+    const int choice = context.Ask(PromptKind::UpdateRepair, std::move(intro));
+    if (!choice) return TaskOutcome::Failed("DIALOG ERROR");
     if (context.IsCancelled()) return TaskOutcome::Cancelled();
-    if (choice == recovery) {
+    if (choice == kRecoveryChoice) {
         const bool launched = OpenRecoverySettings();
         context.Explain({"WINDOWS 11 RECOVERY", "FIX PROBLEMS USING WINDOWS UPDATE",
             "Choose Reinstall now. Avoid Reset PC. Use stable power. After restart, retry the update.",
             L"اختر إعادة التثبيت الآن وليس إعادة ضبط الكمبيوتر. تأكد من استقرار الكهرباء ثم أعد التحديث بعد التشغيل."});
         return TaskOutcome::Warning(launched ? "FINISH IN SETTINGS" : "OPEN RECOVERY");
     }
-    if (choice != media) return TaskOutcome::Skipped("USER SKIPPED");
-    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
-    auto outcome = RepairFromMedia(context, true);
+    if (choice != kMediaChoice) return TaskOutcome::Skipped("USER SKIPPED");
+    auto outcome = RepairFromMedia(context);
     if (context.IsCancelled()) return TaskOutcome::Cancelled();
     if (outcome.status != TaskStatus::Ok || outcome.restartRequired) return outcome;
     context.SetDetail("VERIFYING");
@@ -371,7 +322,11 @@ TaskOutcome RepairComponentStore(TaskContext& context)
         }
     }
 
-    return RepairFromMedia(context, false);
+    if (context.Automatic()) {
+        context.Log(L"Online repair unavailable. Select DISM FIX manually to confirm a mounted ISO.");
+        return TaskOutcome::Failed("NEED ISO");
+    }
+    return RepairFromMedia(context);
 }
 
 TaskOutcome RepairSystemFiles(TaskContext& context)
@@ -411,17 +366,58 @@ TaskOutcome ScheduleDiskRepair(TaskContext& context)
 {
     const std::wstring drive = paths::SystemDrive();
     context.SetDetail("SCHEDULING");
-    const ProcessResult result = RunTool(context, paths::SystemTool(L"chkdsk.exe") + L" " + drive + L" /f /r", "Y\r\n");
-    if (result.cancelled) {
-        return TaskOutcome::Cancelled();
+    const auto tool = paths::SystemTool(L"fsutil.exe") + L" dirty ";
+    const auto set = RunTool(context, tool + L"set " + drive);
+    if (set.cancelled) return TaskOutcome::Cancelled();
+    if (!set.started || set.exitCode != 0) return TaskOutcome::Failed("SET FAILED");
+
+    context.SetDetail("VERIFYING");
+    const auto query = RunTool(context, tool + L"query " + drive);
+    // fsutil's text is localized. Verify the bit directly, not by parsing that text.
+    const UniqueHandle volume(CreateFileW((L"\\\\.\\" + drive).c_str(), GENERIC_READ,
+                                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
+    ULONG flags{};
+    DWORD bytes{};
+    if (!query.started || query.cancelled || query.exitCode != 0 || !volume ||
+        !DeviceIoControl(volume.Get(), FSCTL_IS_VOLUME_DIRTY, nullptr, 0, &flags, sizeof(flags), &bytes, nullptr) ||
+        bytes < sizeof(flags)) return TaskOutcome::Warning("CHECK DIRTY BIT", true);
+    return (flags & VOLUME_IS_DIRTY) ? TaskOutcome::Ok("AT RESTART", true) : TaskOutcome::Failed("NOT SCHEDULED");
+}
+
+bool MoveAside(const std::filesystem::path& folder)
+{
+    if (!paths::Exists(folder)) return true;
+    auto backup = folder;
+    backup += L".old";
+    auto previous = backup;
+    previous += std::format(L"-{}", GetTickCount64());
+    const bool rotate = paths::Exists(backup);
+    if (rotate && !MoveFileExW(backup.c_str(), previous.c_str(), 0)) return false;
+    if (!MoveFileExW(folder.c_str(), backup.c_str(), 0)) {
+        if (rotate) MoveFileExW(previous.c_str(), backup.c_str(), 0);
+        return false;
     }
-    return IsDiskCheckScheduled(drive) ? TaskOutcome::Ok("AT RESTART", true) : TaskOutcome::Failed("NOT SCHEDULED");
+
+    // Only prune numbered backups once the current cache is safely in .old.
+    const auto prefix = backup.filename().wstring() + L"-";
+    std::error_code ec;
+    std::filesystem::directory_iterator it(folder.parent_path(), ec), end;
+    std::vector<std::filesystem::path> stale;
+    for (; !ec && it != end; it.increment(ec)) {
+        const auto name = it->path().filename().wstring();
+        if (!name.starts_with(prefix) || name.size() == prefix.size() ||
+            name.find_first_not_of(L"0123456789", prefix.size()) != std::wstring::npos) continue;
+        const auto attrs = GetFileAttributesW(it->path().c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+            stale.push_back(it->path());
+    }
+    bool ok = !ec;
+    for (const auto& old : stale) if (!RemoveTree(old)) ok = false;
+    return ok;
 }
 
 TaskOutcome ResetWindowsUpdate(TaskContext& context)
 {
-    context.SetDetail("CHECKING UPDATES");
-    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
     context.SetDetail("STOPPING SERVICES");
     services::PauseGroup paused;
     for (const std::wstring_view service : kUpdateServices) {
@@ -436,10 +432,10 @@ TaskOutcome ResetWindowsUpdate(TaskContext& context)
     const bool distributionMoved = MoveAside(paths::WindowsDirectory() / L"SoftwareDistribution");
     const bool catalogMoved = MoveAside(paths::SystemDirectory() / L"catroot2");
     if (!distributionMoved) {
-        context.Log(L"SoftwareDistribution is still in use and was not reset");
+        context.Log(L"SoftwareDistribution reset or old backup removal incomplete");
     }
     if (!catalogMoved) {
-        context.Log(L"catroot2 is still in use and was not reset");
+        context.Log(L"catroot2 reset or old backup removal incomplete");
     }
     context.SetProgress(70);
 
@@ -461,7 +457,8 @@ TaskOutcome RebuildIconCache(TaskContext& context)
 
     context.SetDetail("DELETING CACHE");
     const CleanStats stats = DeleteIconCaches();
-    context.Log(std::format(L"Deleted {} cache file(s), {} still locked", stats.filesDeleted, stats.filesSkipped));
+    context.Log(std::format(L"Deleted {} cache file(s), {} locked or denied, {} errors",
+                            stats.filesDeleted, stats.filesSkipped - stats.errors, stats.errors));
     context.SetProgress(70);
 
     context.SetDetail("STARTING EXPLORER");
@@ -469,7 +466,8 @@ TaskOutcome RebuildIconCache(TaskContext& context)
         context.Log(L"Explorer did not start. Press Ctrl+Shift+Esc, choose Run new task, and type explorer.exe");
         return TaskOutcome::Failed("EXPLORER DOWN");
     }
-    return TaskOutcome::Ok(std::format("{} CACHES", stats.filesDeleted));
+    if (stats.errors) return TaskOutcome::Warning(std::format("{} ERRORS", stats.errors));
+    return TaskOutcome::Ok(FreedSummary(stats.bytesFreed));
 }
 
 TaskOutcome ScheduleMemoryTest(TaskContext& context)

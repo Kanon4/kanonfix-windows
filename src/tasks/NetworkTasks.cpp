@@ -357,10 +357,12 @@ TaskOutcome UpdateDrivers(TaskContext& context)
             }
             details += L"\n\n" + std::wstring(license.View()) + L"\nAccept this license and install?";
         } else details += L"\n\nInstall this update?";
-        const auto answer = MessageBoxW(nullptr, details.c_str(), L"KanonFix - Driver review",
-                                        MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND);
-        if (answer == IDNO) continue;
-        if (answer != IDYES || context.IsCancelled()) return TaskOutcome::Cancelled();
+        const auto answer = context.Ask(PromptKind::Driver, details);
+        if (context.IsCancelled()) return TaskOutcome::Cancelled();
+        if (answer != IDYES) {
+            context.Log(L"Driver skipped by user");
+            continue;
+        }
         LONG added = 0;
         if ((!accepted && FAILED(update->AcceptEula())) || FAILED(approved->Add(update.Get(), &added)))
             return TaskOutcome::Failed("APPROVAL ERROR");
