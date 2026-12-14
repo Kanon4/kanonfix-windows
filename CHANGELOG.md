@@ -6,68 +6,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [2.4.1] - 2026-12-14
 
-### Fixed
+The first public release since 1.4.1. Versions 1.4.2 to 2.4.0 were internal builds and are folded into this entry.
 
-- Display NO PROBLEMS for CHKDSK exit code 2 and retain details in the log.
-- Schedule event-based disk checks only for identifiable volumes and revalidate their identities before scheduling.
-- Report missing online DISM sources as incomplete repairs with a warning while preserving unrelated failures.
-
-## [2.4.0] - 2026-12-14
-
-### Fixed
-
-- Restore automatic disk repair for scan exit code 3 and connected drive errors within 30 days.
-- Restore driver update review for devices reporting problems.
-- Continue repairs after restore point failure and log a warning.
-- Limit SMART blocking to disk repair on failed or predicted failing drives and report unknown health as OK with UNKNOWN.
-- Defer only WinSxS cleanup for a pending restart and remove worker and recent event restrictions.
-- Schedule disk checks using fsutil and verify the volume dirty bit independently of display language.
-- Show owned dialogs on the UI thread and skip only the current driver on Cancel.
-- Suppress ISO prompts for automatic component repairs.
-- Log locked and inaccessible files without raising cleanup warnings.
-- Treat disk scan exit code 2 as OK and retain its details in the log.
-- Read 32-bit and 64-bit kernel dump codes and parameters alongside MDMP exceptions.
-- Prefer the latest CBS log data for SFC results and fall back to console output.
+### Added
+- Three new pages bring the total to seven and 51 tasks. CHECK reads performance, startup items, free space, temp size, network, ping and Windows Update history. INSPECT reviews large and duplicate downloads, crash dumps, the power plan, Defender, restart flags, installed patches and Explorer response. TOOLS restarts audio, printing, search, Bluetooth and font services, resets the Microsoft Store cache and checks USB devices.
+- WU FIX, a guided repair for updates that keep failing. It opens Windows 11 Recovery to reinstall the current version while keeping apps and files, or repairs from a mounted Windows ISO after checking its edition, architecture and build.
+- A lower display opened with Tab or the arrow under the device. It shows live CPU, memory and disk readings, the plan before START, each task's result and the details behind it.
+- GUIDE explains warnings in English and Arabic. It covers 552 blue screen stop codes from an offline dictionary, unexpected shutdowns and Windows Update error codes such as 0x800F081F. F2 reopens it.
+- SHUTDOWN lists unexpected restarts from the last 30 days, separately from BSOD, which now covers 90 days.
+- Each run saves a summary in text, HTML and JSON next to its log.
+- A review dialog lists every change before a run starts.
+- Right-click presets for a full scan with auto-repair, scan only and Windows Update repair, plus shortcuts to the reports, the previous run's checks and System Restore.
 
 ### Changed
+- Routine repair selects 17 tasks: every scan, the temp and crash cleaners, DNS, time sync and Defender update and scan.
+- A restore point that cannot be created no longer stops repairs. The run continues and records a warning.
+- DISK FIX marks the volume for a check at the next restart, which works in every display language. Disk errors from the event log now target the exact affected volume and never guess between several.
+- A drive that has failed or predicts failure blocks DISK FIX until the data is backed up.
+- Driver updates are offered one at a time for approval.
+- Confirmation dialogs belong to the main window and can no longer hide behind it.
+- Files that are in use are recorded in the log instead of turning a cleanup into a warning.
+- When an automatic DISM repair cannot reach a repair source it reports NEED SOURCE with the next step, instead of failing.
+- SFC results come from CBS.log first.
+- WU RESET keeps only the most recent backup of the update caches.
+- CRASHES also removes MEMORY.DMP when it is older than 30 days.
+- Independent checks run side by side, and the window redraws less often while idle.
 
-- Restore the 17 routine selections with automatic repair enabled by default.
-- Retain only the most recent .old backup after resetting each Windows Update cache.
-- Include MEMORY.DMP in crash cleanup when older than 30 days.
-- Align the plan, help, documentation and regression tests with the restored behavior.
+### Fixed
+- CHKDSK exit code 2 was reported as a warning. It means no problems were found.
+- DUMPS could not read kernel crash dumps.
 
-## [2.3.0] - 2026-12-14
-
-- Start with Routine repair selected. Keep full automatic scan and scan-only presets available from the context menu.
-- Track consecutive failures per update GUID and guide repeated source errors to WU FIX.
-- Offer Windows 11 Recovery and explicit local DISM repair from mounted media. Check media architecture, edition and build. Require user confirmation and leave installation verification to Windows Update.
-- Exercise the routine, UI, history matching and wizard cancellation in the disposable test suite.
-
-## [2.2.0] - 2026-12-14
-
-- Defer WU CACHE, WU RESET, DO CACHE and WINSXS on pending reboot, update activity, servicing workers or unknown state.
-- Keep Windows Update services running during WU CACHE. Preserve downloads modified within 24 hours.
-- Show live run time, DISM waiting animation and five-minute progress warnings. Stop waits for component cleanup to finish.
-- Explain recent update failures in English and Arabic, including missing repair sources (0x800F081F).
-
-## [2.1.0] - 2026-12-14
-
-- Separate 90-day BSOD history from 30-day unclean restart history. Read the structured event fields and retain unknown codes.
-- Add an offline 552-entry stop/live dump dictionary and bilingual GUIDE cards, also exported to HTML, text and JSON.
-- Enable automatic DISM and SFC repair by default after review. Keep history informational, maintain the restore and storage gates and retain explicit scan-only mode.
-- Use a new selection key for the expanded catalog to avoid replaying a previous version's checkbox positions.
-
-## [2.0.0] - 2026-12-13
-
-Local development milestones for the 2.0 branch follow. They are not separate published releases.
-
-- **1.4.2** — Default to scan only. Require successful restore before dependent automatic changes. Preserve recent crash files and stop scheduling disk or driver repairs from event history.
-- **1.5.0** — Cache scaled pixels, reduce idle frame rate, refresh task snapshots on change, buffer logs and bound child output.
-- **1.6.0** — Prioritize drive health, overlap independent checks, review driver updates individually and verify supported repairs.
-- **1.7.0** — Add performance, storage, startup, network and update checks.
-- **1.8.0** — Add service and Store tools and USB inspection. Retain Windows Update backups. Remove direct boot registry fallback.
-- **1.9.0** — Add text, HTML and JSON summaries and regression tests.
-- **2.0.0** — Add sliding display, check selection recall, recovery shortcut, advanced inspection, restricted report permissions, safer folder traversal and Sandbox integration tests.
+### Security
+- Reports are written to the protected log folder.
+- Cleaners confirm every parent folder of the target and accept local fixed drives only.
+- Child processes start in System32 inside a job object, so none outlive the program.
 
 ## [1.4.1] - 2026-12-10
 
@@ -134,7 +106,8 @@ Local development milestones for the 2.0 branch follow. They are not separate pu
 ### Added
 - First release: 28 tasks across the SCAN, FIX, CLEAN and NET+ pages, the handheld console interface with the 3D LCD, animated help popups in English and Arabic, internet detection that locks online tasks, and per-run logs in `%ProgramData%\KanonFix\Logs`.
 
-[1.4.1]: #141---2026-12-10
+[2.4.1]: https://github.com/Kanon4/kanonfix-windows/compare/v1.4.1...v2.4.1
+[1.4.1]: https://github.com/Kanon4/kanonfix-windows/releases/tag/v1.4.1
 [1.4.0]: #140---2026-12-10
 [1.3.1]: #131---2026-12-10
 [1.3.0]: #130---2026-12-10
