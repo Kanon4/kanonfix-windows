@@ -19,6 +19,7 @@ struct CleanStats {
 struct CleanFilter {
     std::chrono::hours minimumAge{0};
     std::function<bool(std::wstring_view fileName)> accepts;
+    std::function<bool()> shouldStop;
 };
 
 CleanStats DeleteContents(const std::filesystem::path& folder, const CleanFilter& filter = {});

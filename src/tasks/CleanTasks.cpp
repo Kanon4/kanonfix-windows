@@ -1,4 +1,5 @@
 #include "tasks/Tasks.h"
+#include "tasks/Servicing.h"
 
 #include "platform/FileCleaner.h"
 #include "platform/Paths.h"
@@ -65,29 +66,45 @@ TaskOutcome CleanWindowsTemp(TaskContext& context)
 
 TaskOutcome CleanUpdateCache(TaskContext& context)
 {
-    context.SetDetail("STOPPING UPDATE");
-    services::PauseGroup paused;
-    if (!paused.Pause(L"wuauserv") || !paused.Pause(L"bits")) return TaskOutcome::Failed("SERVICE BUSY");
-    context.SetProgress(30);
-
+    context.SetDetail("CHECKING UPDATES");
+    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
     context.SetDetail("CLEANING");
-    const CleanStats stats = DeleteContents(paths::WindowsDirectory() / L"SoftwareDistribution" / L"Download");
-    context.SetProgress(80);
-
-    context.SetDetail("STARTING UPDATE");
-    if (!paused.Resume()) return TaskOutcome::Failed("SERVICE ERROR");
-    return ReportCleaning(context, stats);
+    auto filter = OlderThan(kOneDay);
+    auto nextCheck = GetTickCount64() + 1000;
+    auto state = servicing::State::Idle;
+    filter.shouldStop = [&] {
+        if (context.IsCancelled() || state != servicing::State::Idle) return true;
+        if (GetTickCount64() >= nextCheck) {
+            state = servicing::Inspect();
+            nextCheck = GetTickCount64() + 1000;
+        }
+        return state != servicing::State::Idle;
+    };
+    const auto stats = DeleteContents(paths::WindowsDirectory() / L"SoftwareDistribution" / L"Download", filter);
+    const auto report = ReportCleaning(context, stats);
+    if (auto stop = servicing::Guard(context, state)) {
+        if (stats.filesDeleted && !context.IsCancelled()) return TaskOutcome::Warning("PARTIAL CLEAN");
+        return *stop;
+    }
+    return report;
 }
 
 TaskOutcome CleanComponentStore(TaskContext& context)
 {
-    context.SetDetail("DISM CLEANUP");
+    context.SetDetail("CHECKING UPDATES");
+    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
+    context.SetDetail("WAITING FOR DISM");
+    context.Log(L"Starting component cleanup. Stop will cancel remaining tasks after DISM exits.");
+    context.FlushLog();
     const ProcessResult result =
-        RunTool(context, paths::SystemTool(L"dism.exe") + L" /Online /Cleanup-Image /StartComponentCleanup");
+        RunTool(context, paths::SystemTool(L"dism.exe") + L" /Online /Cleanup-Image /StartComponentCleanup", {}, true);
     if (result.cancelled) {
         return TaskOutcome::Cancelled();
     }
-    return result.exitCode == 0 ? TaskOutcome::Ok("CLEANED") : TaskOutcome::Failed("DISM ERROR");
+    if (result.started && result.exitCode == ERROR_SUCCESS) return TaskOutcome::Ok("CLEANED");
+    if (result.started && result.exitCode == ERROR_SUCCESS_REBOOT_REQUIRED) return TaskOutcome::Ok("CLEANED", true);
+    context.Explain(servicing::Error(result.exitCode));
+    return TaskOutcome::Failed("DISM ERROR");
 }
 
 TaskOutcome EmptyRecycleBin(TaskContext& context)
@@ -135,6 +152,8 @@ TaskOutcome CleanCrashReports(TaskContext& context)
 
 TaskOutcome CleanDeliveryOptimization(TaskContext& context)
 {
+    context.SetDetail("CHECKING UPDATES");
+    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
     const std::filesystem::path cache = DeliveryOptimizationCache();
     const std::uint64_t before = FolderSize(cache);
 

@@ -11,6 +11,8 @@
 #include <format>
 #include "ui/MainWindow.h"
 #include <algorithm>
+#include "tasks/Servicing.h"
+#include "platform/Process.h"
 #include <set>
 #include <fstream>
 #include <stdexcept>
@@ -64,6 +66,11 @@ struct FrameCheck {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--hold") {
+        std::cout << std::string(80, 'R') << std::endl;
+        Sleep(1250);
+        return 17;
+    }
     const ComApartment com(COINIT_APARTMENTTHREADED);
     Connectivity net;
     TaskDefinition fake[] = {
@@ -182,6 +189,62 @@ int main(int argc, char **argv) {
         threw = true;
     }
     Check(threw, "missing log is not healthy");
+    if (mode == "--servicing") {
+        using servicing::State;
+        Check(servicing::Code(L"2148468767", L"")==0x800f081f &&
+              servicing::Code(L"", L"error 0x800F081F.")==0x800f081f &&
+              servicing::Code(L"", L"none")==0, "update event decoding");
+        for (DWORD code : {0x800F081Fu,0x80070070u,0x80072EFDu,0x80240016u,0xFFFFFFFFu}) {
+            auto g = servicing::Error(code);
+            Check(!g.english.empty() && !g.arabic.empty(), "bilingual update guide");
+        }
+        std::cout << "guest servicing state " << static_cast<int>(servicing::Inspect()) << std::endl;
+        TaskDefinition cases[] = {
+            {{.label="GUARD"}, [](TaskContext& c){
+                for (auto state : {State::Installer,State::Worker,State::Recent,State::Restart,State::Unknown}) {
+                    auto result = servicing::Guard(c,state);
+                    if (!result || result->status != TaskStatus::Skipped) return TaskOutcome::Failed("UNSAFE");
+                }
+                return servicing::Guard(c,State::Idle).value_or(TaskOutcome::Ok("SAFE"));
+            }},
+            {{.label="WINSXS"}, [](TaskContext& c){
+                c.SetDetail("WAITING FOR DISM");
+                ProcessOptions options;
+                options.cancelEvent = c.CancelEvent();
+                options.finishOnCancel = true;
+                options.onLine = [&c](auto){ c.SetDetail("READY"); };
+                wchar_t path[MAX_PATH]{};
+                GetModuleFileNameW(nullptr,path,MAX_PATH);
+                auto p = RunProcess(std::wstring(L"\"") + path + L"\" --hold",options);
+                return p.started && !p.cancelled && p.exitCode==17 ? TaskOutcome::Ok("DONE") : TaskOutcome::Failed("KILLED");
+            }},
+            {{.label="NEXT"}, [](TaskContext&){return TaskOutcome::Failed("UNEXPECTED");}}
+        };
+        TaskRunner trial(cases,net);
+        Check(trial.Start({0,1,2}),"start guarded run");
+        for (int i=0;i<100 && trial.Snapshot().detail!="READY";++i) Sleep(20);
+        auto s=trial.Snapshot();
+        Check(s.running && s.detail=="READY","child alive before cancellation");
+        Check(s.cleanup && s.guides.size()==5 && s.statuses[0]==TaskStatus::Ok,"all busy states defer and idle allowed");
+        Check(!s.Quiet(s.progressAt+299999) && s.Quiet(s.progressAt+300000) &&
+              s.Elapsed(s.startedAt+10000)==10000,"live timer and five minute threshold");
+        trial.Cancel();
+        auto done=Wait(trial);
+        Check(done.statuses[1]==TaskStatus::Ok && done.statuses[2]==TaskStatus::Cancelled &&
+              done.elapsedMs>=1200 && done.Elapsed(999999)==done.elapsedMs,"servicing stop preserves child");
+    }
+    if (mode == "--sandbox-cleanup") {
+        if (GetFileAttributesW(L"C:\\Users\\WDAGUtilityAccount")==INVALID_FILE_ATTRIBUTES) return 55;
+        for (size_t i=0;i<tasks.size();++i) if (tasks[i].info.label=="WINSXS") {
+            Check(runner.Start({i}),"start guest cleanup");
+            const auto run=Wait(runner);
+            std::cout<<"guest cleanup "<<StatusName(run.statuses[i])<<" "<<run.summaries[i]<<std::endl;
+            std::cout<<runner.LastLogPath().string()<<std::endl;
+            Check(run.finished && run.reportsReady && (run.statuses[i]==TaskStatus::Ok ||
+                  ((run.statuses[i]==TaskStatus::Skipped || run.statuses[i]==TaskStatus::Failed) && !run.guides.empty())),
+                  "guest cleanup result recorded");
+        }
+    }
     if (mode == "--sandbox-services") {
         // Only run this integration test in an isolated disposable Windows Sandbox.
         if (GetFileAttributesW(L"C:\\Users\\WDAGUtilityAccount") == INVALID_FILE_ATTRIBUTES)
@@ -208,7 +271,11 @@ int main(int argc, char **argv) {
         std::ofstream(root / "old.txt") << "old";
         std::filesystem::last_write_time(root / "old.txt", std::filesystem::file_time_type::clock::now() - std::chrono::days(60));
         CleanFilter filter;
-        filter.minimumAge = std::chrono::hours(24 * 30);
+        filter.minimumAge = std::chrono::hours(24);
+        filter.shouldStop = [] { return true; };
+        Check(DeleteContents(root, filter).filesDeleted == 0 && std::filesystem::exists(root / "old.txt"),
+              "activity stops cleanup");
+        filter.shouldStop = {};
         auto stats = DeleteContents(root, filter);
         Check(stats.filesDeleted == 1 && stats.bytesFreed == 3 && std::filesystem::exists(root / "new.txt") &&
                   !std::filesystem::exists(root / "old.txt"),
@@ -271,6 +338,35 @@ int main(int argc, char **argv) {
             Check(screen.ArabicText(3)->text==result.guides[1].arabic,"next guide");
             screen.Render(guideCanvas,3);
             ui::FrameCheck::Save(guideWindow,"shutdown.ppm");
+        }
+        {
+            auto simulated = std::vector<TaskDefinition>(tasks.begin(),tasks.end());
+            size_t index=0;
+            while (index<simulated.size() && simulated[index].info.label!="WINSXS") ++index;
+            Check(index<simulated.size(),"component cleanup exists");
+            simulated[index].run=[](TaskContext& c) {
+                c.SetDetail("WAITING FOR DISM");
+                WaitForSingleObject(c.CancelEvent(),5000);
+                c.Explain(servicing::Error(0x800F081F));
+                return TaskOutcome::Failed("DISM ERROR");
+            };
+            TaskRunner history(simulated,net);
+            ui::Console screen(simulated,history,net);
+            screen.Update(1);
+            history.Start({index});
+            Sleep(1100);
+            screen.Update(3);
+            Check(screen.IsBusy(),"component cleanup wait visible");
+            ui::Canvas display(ui::layout::kCanvasWidth,ui::layout::kCanvasHeight);
+            screen.Render(display,3);
+            Capture(display,"waiting.ppm",156);
+            history.Cancel();
+            auto run=Wait(history);
+            screen.Update(4);
+            screen.Update(5);
+            Check(run.guides.size()==1 && screen.GuideOpen() && screen.ArabicText(5).has_value(),"update guide visible");
+            ui::MainWindow window(GetModuleHandleW(nullptr),screen,history);
+            ui::FrameCheck::Save(window,"update.ppm");
         }
         runner.SetAutoRepair(true);
 

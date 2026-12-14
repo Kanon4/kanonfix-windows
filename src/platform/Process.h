@@ -10,6 +10,7 @@ namespace kf {
 
 struct ProcessOptions {
     std::function<void(std::wstring_view line)> onLine;
+    bool finishOnCancel = false;
     HANDLE cancelEvent = nullptr;
     std::string standardInput;
 };

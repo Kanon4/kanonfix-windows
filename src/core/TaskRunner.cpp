@@ -35,7 +35,10 @@ public:
         if (background_) return;
         const std::scoped_lock lock(runner_.mutex_);
         ++runner_.revision_;
-        runner_.state_.percent = std::clamp(percent, 0, 100);
+        auto& state = runner_.state_;
+        const int next = std::clamp(percent, 0, 100);
+        if (next != state.percent) state.progressAt = GetTickCount64();
+        state.percent = next;
     }
 
     void SetDetail(std::string_view detail) override
@@ -48,10 +51,15 @@ public:
         runner_.state_.detail = std::move(upper);
     }
 
+    bool explained = false;
     void Explain(Guide guide) override
     {
+        explained = true;
         Log(text::Widen(guide.title + " " + guide.detail + " " + guide.english) + L" / " + guide.arabic);
         const std::scoped_lock lock(runner_.mutex_);
+        for (const auto& existing : runner_.state_.guides)
+            if (existing.title == guide.title && existing.detail == guide.detail && existing.english == guide.english &&
+                existing.arabic == guide.arabic) return;
         runner_.state_.guides.push_back(std::move(guide));
         ++runner_.revision_;
     }
@@ -115,6 +123,7 @@ bool TaskRunner::Start(std::vector<std::size_t> selection)
     ++revision_;
     state_ = RunSnapshot{};
     state_.running = true;
+    state_.startedAt = GetTickCount64();
     state_.durationMs.resize(catalog_.size());
     state_.total = selection.size();
     state_.statuses.assign(catalog_.size(), TaskStatus::Idle);
@@ -145,7 +154,10 @@ bool TaskRunner::Start(std::vector<std::size_t> selection)
 
 void TaskRunner::Cancel() noexcept
 {
+    const std::scoped_lock lock(mutex_);
     SetEvent(cancelEvent_.Get());
+    state_.stopping = true;
+    ++revision_;
 }
 
 RunSnapshot TaskRunner::Snapshot() const
@@ -182,7 +194,7 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     // Catalog order is execution order, and every repair sits after the scans that request it,
     // so repairs added mid-run still run in the right place.
     std::set<std::size_t> pending(selection.begin(), selection.end());
-    const auto start = GetTickCount64();
+
     const auto smart = FindTask("SMART");
     const auto restore = FindTask(kSafetyTask);
     bool requirePoint = restore && pending.contains(*restore);
@@ -254,8 +266,8 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
             driveWarning = outcome.status != TaskStatus::Ok;
         }
         if (label == "EVENTS") diskEvents = outcome.status != TaskStatus::Ok;
-        if ((outcome.status == TaskStatus::Warning && label != "BSOD" && label != "SHUTDOWN") ||
-            outcome.status == TaskStatus::Failed || (automatic && outcome.status == TaskStatus::Skipped))
+        if (!context.explained && ((outcome.status == TaskStatus::Warning && label != "BSOD" && label != "SHUTDOWN") ||
+            outcome.status == TaskStatus::Failed || (automatic && outcome.status == TaskStatus::Skipped)))
             context.Explain(guide::Other(label, outcome));
         if (label == "SHUTDOWN") shutdowns = outcome.status == TaskStatus::Warning;
         if (label == "BSOD") crashes = outcome.status == TaskStatus::Warning;
@@ -294,7 +306,7 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
     log.Write(L"Run finished");
     std::unique_lock lock(mutex_);
     ++revision_;
-    state_.elapsedMs = GetTickCount64() - start;
+    state_.elapsedMs = GetTickCount64() - state_.startedAt;
     if (storageRisk) state_.advice = "BACK UP NOW - REPAIRS PAUSED";
     else if ((driveWarning || diskEvents) && crashes) state_.advice = "CHECK STORAGE BEFORE CRASH REPAIR";
     else if (driveWarning || diskEvents) state_.advice = "REVIEW DRIVE HEALTH AND LOG";
@@ -379,6 +391,8 @@ void TaskRunner::BeginTask(std::size_t step, std::size_t index)
     state_.position = step + 1;
     state_.current = index;
     state_.percent = 0;
+    state_.cleanup = catalog_[index].info.label == "WINSXS";
+    state_.taskAt = state_.progressAt = GetTickCount64();
     state_.detail.clear();
     state_.statuses[index] = TaskStatus::Running;
 }

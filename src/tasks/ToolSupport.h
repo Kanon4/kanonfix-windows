@@ -11,7 +11,7 @@
 
 namespace kf::tasks {
 
-ProcessResult RunTool(TaskContext& context, std::wstring commandLine, std::string standardInput = {});
+ProcessResult RunTool(TaskContext& context, std::wstring commandLine, std::string standardInput = {}, bool finishOnCancel = false);
 
 enum class SfcVerdict { Clean, Repaired, Unrepaired, ViolationsFound, RepairPending, Failed, Unknown };
 

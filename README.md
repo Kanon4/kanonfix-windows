@@ -13,6 +13,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3f8f4f?style=flat-square" alt="MIT license"></a>
 </p>
 
+## Servicing and updates
+
+WU CACHE, WU RESET, DO CACHE and WINSXS check for pending restarts, installer activity, servicing processes and recent Windows Update events. Download starts, installation starts and failed installations trigger a one-hour grace period. Idle workers can also cause a conservative skip. Check GUIDE and retry later. These checks are snapshots and cannot lock out new Windows activity.
+
+WU CACHE leaves services running, preserves files modified in the last 24 hours and checks for activity during longer cleanups. WU RESET remains a separate repair action. WU CHECK explains recorded failures, which may already have been resolved.
+
+During component cleanup the clock and moving bar indicate that DISM has yet to report a positive percentage. NO CHANGE means five minutes without a new percentage. Stop cancels subsequent tasks and lets DISM exit normally, with no forced four-hour deadline for this command. Keep power connected and check Windows Update if the wait continues.
+
 ## Overview
 
 KanonFix 2.1 is a portable Windows maintenance console. It has 50 tasks, seven pages and English and Arabic help for every row. The compact case stays the same size until you click the lower arrow or press **Tab**.

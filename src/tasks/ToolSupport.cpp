@@ -10,11 +10,12 @@
 
 namespace kf::tasks {
 
-ProcessResult RunTool(TaskContext& context, std::wstring commandLine, std::string standardInput)
+ProcessResult RunTool(TaskContext& context, std::wstring commandLine, std::string standardInput, bool finishOnCancel)
 {
     context.Log(L"> " + commandLine);
 
     ProcessOptions options;
+    options.finishOnCancel = finishOnCancel;
     options.cancelEvent = context.CancelEvent();
     options.standardInput = std::move(standardInput);
     options.onLine = [&context](std::wstring_view line) {

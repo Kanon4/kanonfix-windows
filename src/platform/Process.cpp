@@ -157,6 +157,11 @@ UniqueHandle CreateKillOnCloseJob()
 ProcessResult RunProcess(std::wstring commandLine, const ProcessOptions& options)
 {
     ProcessResult result;
+    if (options.cancelEvent && WaitForSingleObject(options.cancelEvent, 0) == WAIT_OBJECT_0) {
+        result.cancelled = true;
+        result.exitCode = ERROR_CANCELLED;
+        return result;
+    }
 
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     UniqueHandle outputRead;
@@ -232,7 +237,9 @@ ProcessResult RunProcess(std::wstring commandLine, const ProcessOptions& options
 
     const HANDLE waits[] = {process.Get(), options.cancelEvent};
     const DWORD waitCount = options.cancelEvent ? 2 : 1;
-    const auto wait = WaitForMultipleObjects(waitCount, waits, FALSE, 4 * 60 * 60 * 1000);
+    // Servicing must finish normally even when later steps are cancelled.
+    const auto wait = options.finishOnCancel ? WaitForSingleObject(process.Get(), INFINITE)
+                                            : WaitForMultipleObjects(waitCount, waits, FALSE, 4 * 60 * 60 * 1000);
     if (wait == WAIT_OBJECT_0 + 1) {
         result.cancelled = true;
         TerminateJobObject(job.Get(), ERROR_CANCELLED);

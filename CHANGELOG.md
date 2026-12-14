@@ -4,6 +4,13 @@ All notable changes to KanonFix are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in `src/app/Version.h`; it is stamped into the executable's file properties and shown in the right-click menu and at the top of every run log.
 
+## [2.2.0] - 2026-12-14
+
+- Defer WU CACHE, WU RESET, DO CACHE and WINSXS on pending reboot, update activity, servicing workers or unknown state.
+- Keep Windows Update services running during WU CACHE. Preserve downloads modified within 24 hours.
+- Show live run time, DISM waiting animation and five-minute progress warnings. Stop waits for component cleanup to finish.
+- Explain recent update failures in English and Arabic, including missing repair sources (0x800F081F).
+
 ## [2.1.0] - 2026-12-14
 
 - Separate 90-day BSOD history from 30-day unclean restart history. Read the structured event fields and retain unknown codes.

@@ -1,4 +1,5 @@
 #include "tasks/Tasks.h"
+#include "tasks/Servicing.h"
 
 #include "platform/ComponentStore.h"
 #include "platform/FileCleaner.h"
@@ -324,6 +325,8 @@ TaskOutcome ScheduleDiskRepair(TaskContext& context)
 
 TaskOutcome ResetWindowsUpdate(TaskContext& context)
 {
+    context.SetDetail("CHECKING UPDATES");
+    if (auto skip = servicing::Guard(context, servicing::Inspect())) return *skip;
     context.SetDetail("STOPPING SERVICES");
     services::PauseGroup paused;
     for (const std::wstring_view service : kUpdateServices) {

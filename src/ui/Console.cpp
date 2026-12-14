@@ -388,6 +388,16 @@ LcdContent Console::ScreenContent() const
         content.value = std::format("{}%", snapshot_.percent);
         content.detail = snapshot_.detail;
         content.progress = snapshot_.percent;
+        if (snapshot_.cleanup) {
+            const auto now = GetTickCount64();
+            const auto seconds = (now - snapshot_.taskAt) / 1000;
+            if (!snapshot_.percent) {
+                content.value = std::format("{:02}:{:02}", seconds / 60, seconds % 60);
+                content.progress = -1;
+            } else content.detail = "DISM CLEANUP";
+            if (snapshot_.Quiet(now)) content.detail = "NO CHANGE 5+ MIN";
+            if (snapshot_.stopping) content.detail = "STOP AFTER DISM";
+        }
         return content;
     }
 

@@ -207,9 +207,10 @@ void Console::RenderDrawer(Canvas &canvas) const {
             tray.FillRect({222, 45 + skip * 21 / (count - 6), 3, 6}, ink);
         }
         tray.FillRect({15, 89, 213, 1}, kLcd[2]);
+        const auto seconds = snapshot_.Elapsed(GetTickCount64()) / 1000;
         auto note = tab_ == 1   ? (runner_.AutoRepair() ? "AUTO: RESTORE / DISM / SFC" : "AUTO REPAIR OFF")
-                    : tab_ == 2 ? std::format("{} FAILED / {} WARN / {}S", snapshot_.failures, snapshot_.warnings,
-                                              snapshot_.elapsedMs / 1000)
+                    : tab_ == 2 ? std::format("{} FAIL / {} WARN / {:02}:{:02}", snapshot_.failures, snapshot_.warnings,
+                                              seconds / 60, seconds % 60)
                                 : "FULL TEXT IN LOG";
         font::Print(tray, note.substr(0, 28), 16, 93, ink);
         const auto pager = std::format("{}/{}", std::min(count, skip + 6), count);

@@ -512,12 +512,17 @@ bool MainWindow::ConfirmClose()
     if (!console_.IsBusy()) {
         return true;
     }
+    if (runner_.Snapshot().cleanup) {
+        if (MessageBoxW(window_, L"Wait for DISM to finish and cancel the remaining tasks? The window will stay open.",
+                        kTitle, MB_YESNO | MB_ICONWARNING) == IDYES) runner_.Cancel();
+        return false;
+    }
     const int answer = MessageBoxW(window_, L"Tasks are still running. Stop them and exit?", kTitle, MB_YESNO | MB_ICONWARNING);
     if (answer != IDYES) {
         return false;
     }
     runner_.Cancel();
-    return true;
+    return !runner_.Snapshot().cleanup;
 }
 
 void MainWindow::SetPixelIcon()

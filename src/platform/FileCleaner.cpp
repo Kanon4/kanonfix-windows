@@ -150,6 +150,7 @@ void CleanFolder(HANDLE folder, const CleanFilter& filter, CleanStats& stats, un
 {
     if (depth >= 96) { ++stats.filesSkipped; return; }
     for (const Entry& entry : ListFolder(folder)) {
+        if (filter.shouldStop && filter.shouldStop()) return;
         if (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) {
             continue;
         }
@@ -159,6 +160,7 @@ void CleanFolder(HANDLE folder, const CleanFilter& filter, CleanStats& stats, un
             } else {
                 ++stats.filesSkipped;
             }
+            if (filter.shouldStop && filter.shouldStop()) return;
             if (IsOldEnough(entry.created, filter.minimumAge)) {
                 if (const UniqueHandle child = OpenChild(folder, entry.name, DELETE, Kind::Folder)) {
                     DeleteOpened(child.Get());

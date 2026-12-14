@@ -1,4 +1,5 @@
 #include "tasks/Tasks.h"
+#include "tasks/Servicing.h"
 #include "tasks/ToolSupport.h"
 #include "platform/EventLog.h"
 #include "platform/FileCleaner.h"
@@ -8,6 +9,7 @@
 #include "platform/Text.h"
 #include "platform/UserSession.h"
 #include "platform/Wmi.h"
+#include <set>
 #include <winsock2.h>
 #include <winioctl.h>
 #include <iphlpapi.h>
@@ -235,8 +237,12 @@ TaskOutcome UpdatesCheck(TaskContext &c) {
                                     L"*[System[Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and EventID=20 and "
                                     L"TimeCreated[timediff(@SystemTime)<=2592000000]]]",
                                     100);
-    for (const auto &entry : errors)
+    std::set<DWORD> explained;
+    for (const auto &entry : errors) {
         c.Finding(entry.time + L" " + entry.message);
+        const auto code = servicing::Code(entry.firstValue, entry.message);
+        if (explained.insert(code).second) c.Explain(servicing::Error(code));
+    }
     return errors.empty() ? TaskOutcome::Ok("NO FAILURES") : TaskOutcome::Warning(std::format("{} ERRORS 30D", errors.size()));
 }
 

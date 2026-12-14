@@ -1,12 +1,15 @@
-# KanonFix 2.1 test guide
+# KanonFix 2.2 test guide
 
 ## Disposable Windows Sandbox
+
+The servicing suite injects five deferral states and an idle state, checks structured update errors and the five-minute threshold, and cancels a run with a live test child. The child must return its own exit code and the next task must be cancelled. The optional CleanupTest runs the actual WINSXS task inside the disposable guest. Inspect cleanup.log for the underlying DISM result. A recorded skip or explained failure exercises result handling without proving a successful cleanup.
 
 Use a Windows host with Windows Sandbox and the wsb command, Visual Studio 2026 C++ tools and the Windows SDK. The script builds the x64 release and a separate console test binary. Only the test binary accepts test switches. The portable application does not expose an unattended repair command.
 
 ```powershell
 .\tests\Sandbox.ps1
 .\tests\Sandbox.ps1 -FullScan -ServiceTests
+.\tests\Sandbox.ps1 -CleanupTest
 ```
 
 The runner creates a new instance with networking, clipboard sharing and GPU virtualization disabled. It maps a read-only binary directory and a new writable result directory. It closes that instance in a finally block. Results stay in the unique obj subdirectory printed at exit.

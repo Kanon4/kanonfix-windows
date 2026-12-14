@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$FullScan,
+    [switch]$CleanupTest,
     [switch]$ServiceTests
 )
 $ErrorActionPreference = 'Stop'
@@ -26,9 +27,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot mount read-only input' }
     wsb.exe share --id $vmId -f $resultDir -s C:\KFResults -w
     if ($LASTEXITCODE -ne 0) { throw 'Cannot mount result folder' }
-    $modes = @('ui','release','fixtures','quick')
+    $modes = @('ui','release','fixtures','servicing','quick')
     if ($ServiceTests) { $modes += 'sandbox-services' }
     if ($FullScan) { $modes += 'scan' }
+    if ($CleanupTest) { $modes = @('sandbox-cleanup') + $modes }
     foreach ($mode in $modes) {
         Write-Host "Running $mode inside Windows Sandbox"
         $command = "cmd.exe /c cd /d C:\KFResults && C:\KFTest\check.exe --$mode >C:\KFResults\$mode.txt 2>&1"
@@ -39,12 +41,20 @@ try {
         $marker = switch ($mode) {
             'ui' { 'PASS pointer closes tray' }
             'release' { 'PASS release closes' }
+            'sandbox-cleanup' { 'PASS guest cleanup result recorded' }
+            'servicing' { 'PASS servicing stop preserves child' }
             'fixtures' { 'PASS age filter preserves recent files' }
             'sandbox-services' { 'PASS services completed' }
             default { 'PASS reports saved' }
         }
         if ($code -ne 0 -or ($result -match '^FAIL ') -or $result -notcontains $marker) {
             throw "Failed suite $mode"
+        }
+        if ($mode -eq 'sandbox-cleanup') {
+            $log = $result[-2]
+            if ($log -notmatch '^C:\\ProgramData\\KanonFix\\Logs\\run-[0-9-]+\.log$') { throw 'Unexpected log location' }
+            wsb.exe exec --id $vmId -r System -c "cmd.exe /c copy $log C:\KFResults\cleanup.log"
+            if ($LASTEXITCODE -ne 0) { throw 'Cleanup log copy failed' }
         }
         if ($mode -in @('quick','scan')) {
             $log = $result[-1]

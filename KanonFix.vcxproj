@@ -116,6 +116,7 @@
     <ClCompile Include="src\tasks\NetworkTasks.cpp" />
     <ClCompile Include="src\tasks\RepairTasks.cpp" />
     <ClCompile Include="src\tasks\ScanTasks.cpp" />
+    <ClCompile Include="src\tasks\Servicing.cpp" />
     <ClCompile Include="src\tasks\ToolSupport.cpp" />
     <ClCompile Include="src\ui\Canvas.cpp" />
     <ClCompile Include="src\ui\Console.cpp" />
@@ -149,6 +150,7 @@
     <ClInclude Include="src\tasks\Tasks.h" />
     <ClInclude Include="src\tasks\Guidance.h" />
     <None Include="src\tasks\BugCodes.inc" />
+    <ClInclude Include="src\tasks\Servicing.h" />
     <ClInclude Include="src\tasks\ToolSupport.h" />
     <ClInclude Include="src\ui\Canvas.h" />
     <ClInclude Include="src\ui\Color.h" />

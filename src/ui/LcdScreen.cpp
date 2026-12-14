@@ -250,7 +250,12 @@ void LcdScreen::Render(Canvas& canvas, Point origin, const LcdContent& content, 
         lcd.Text(content.value, kWidth - 2 - font::TextWidth(content.value), kTextRow);
         lcd.Text(Fit(content.detail, kColumns), 2, kDetailRow);
         lcd.Frame(2, kBarTop, kWidth - 4, kBarHeight, kInk);
-        lcd.Fill(4, kBarTop + 2, (kWidth - 8) * std::clamp(*content.progress, 0, 100) / 100, kBarHeight - 4, kInk);
+        if (*content.progress < 0) {
+            const auto x = static_cast<int>((kWidth - 26) * (0.5 - 0.5 * std::cos(now * 3)));
+            lcd.Fill(4 + x, kBarTop + 2, 18, kBarHeight - 4, kInk);
+        } else {
+            lcd.Fill(4, kBarTop + 2, (kWidth - 8) * std::clamp(*content.progress, 0, 100) / 100, kBarHeight - 4, kInk);
+        }
     } else {
         const bool visible = !content.blink || std::fmod(now, 1.0) < 0.66;
         if (visible) {

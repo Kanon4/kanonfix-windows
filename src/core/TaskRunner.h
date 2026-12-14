@@ -26,6 +26,11 @@ struct RunSnapshot {
     std::size_t total = 0;
     std::optional<std::size_t> current;
     int percent = 0;
+    bool cleanup = false;
+    bool stopping = false;
+    ULONGLONG startedAt = 0, taskAt = 0, progressAt = 0;
+    ULONGLONG Elapsed(ULONGLONG now) const { return running ? now - startedAt : elapsedMs; }
+    bool Quiet(ULONGLONG now) const { return running && cleanup && now - progressAt >= 300000; }
     std::string detail;
     std::string advice;
     std::vector<std::string> findings;

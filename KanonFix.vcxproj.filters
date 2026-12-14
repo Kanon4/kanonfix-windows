@@ -79,6 +79,9 @@
     <ClCompile Include="src\tasks\ScanTasks.cpp">
       <Filter>tasks</Filter>
     </ClCompile>
+    <ClCompile Include="src\tasks\Servicing.cpp">
+      <Filter>tasks</Filter>
+    </ClCompile>
     <ClCompile Include="src\tasks\ToolSupport.cpp">
       <Filter>tasks</Filter>
     </ClCompile>
@@ -174,6 +177,9 @@
     <None Include="src\tasks\BugCodes.inc">
       <Filter>tasks</Filter>
     </None>
+    <ClInclude Include="src\tasks\Servicing.h">
+      <Filter>tasks</Filter>
+    </ClInclude>
     <ClInclude Include="src\tasks\ToolSupport.h">
       <Filter>tasks</Filter>
     </ClInclude>

@@ -43,7 +43,7 @@ std::wstring FormatEventMessage(EVT_HANDLE publisher, EVT_HANDLE event)
 }
 
 // The first event field is the numeric bug check for Kernel-Power 41,
- // or the stop code and parameters for WER 1001, independent of UI language.
+// the Windows Update HRESULT for event 20, or the stop code and parameters for WER 1001.
 std::wstring FirstValue(EVT_HANDLE context, EVT_HANDLE event)
 {
     DWORD used = 0, count = 0;
@@ -53,7 +53,8 @@ std::wstring FirstValue(EVT_HANDLE context, EVT_HANDLE event)
     auto fields = std::make_unique<EVT_VARIANT[]>(used / sizeof(EVT_VARIANT) + 1);
     if (!EvtRender(context, event, EvtRenderEventValues, used, fields.get(), &used, &count) || !count) return {};
     const auto& v = fields[0];
-    if (v.Type == EvtVarTypeUInt32) return std::to_wstring(v.UInt32Val);
+    if (v.Type == EvtVarTypeInt32) return std::to_wstring(static_cast<DWORD>(v.Int32Val));
+    if (v.Type == EvtVarTypeUInt32 || v.Type == EvtVarTypeHexInt32) return std::to_wstring(v.UInt32Val);
     if (v.Type == EvtVarTypeString && v.StringVal) return v.StringVal;
     return {};
 }
@@ -121,7 +122,7 @@ std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstr
             const EvtHandle event(batch[index]);
             EventEntry entry;
             if (entries.size() < maximum && ReadSystemValues(context.get(), event.get(), entry)) {
-                if (entry.id == 1001 || entry.id == 41) entry.firstValue = FirstValue(data.get(), event.get());
+                if (entry.id == 20 || entry.id == 1001 || entry.id == 41) entry.firstValue = FirstValue(data.get(), event.get());
                 entry.message = FormatEventMessage(publishers.Get(entry.provider), event.get());
                 entries.push_back(std::move(entry));
             } else if (entries.size() < maximum) {
