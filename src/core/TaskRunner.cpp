@@ -6,6 +6,7 @@
 #include "core/RunLog.h"
 #include "platform/Com.h"
 #include "platform/Text.h"
+#include "platform/Paths.h"
 
 #include <algorithm>
 #include <cctype>
@@ -77,6 +78,9 @@ public:
         runner_.state_.findings.push_back(std::move(line));
         ++runner_.revision_;
     }
+
+    DiskTargets repairVolumes;
+    DiskTargets RepairVolumes() const override { return repairVolumes; }
 
     bool Automatic() const override
     {
@@ -249,6 +253,8 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
             return Timed{std::move(result), GetTickCount64() - begin};
         }));
     }
+    DiskTargets diskTargets;
+    bool systemScanRequestedRepair = false;
     bool storageRisk = false;
     for (std::size_t step = 0; !pending.empty(); ++step) {
         const std::size_t index = smart && pending.contains(*smart) ? *smart : *pending.begin();
@@ -267,6 +273,11 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
             automatic = state_.addedByRepair[index];
         }
         const auto label = task.info.label;
+        if (label == "DISK FIX") {
+            context.repairVolumes = diskTargets;
+            if (!automatic || systemScanRequestedRepair)
+                context.repairVolumes[paths::SystemDrive().at(0)] = L"";
+        }
         TaskOutcome outcome;
         auto begin = GetTickCount64();
         ULONGLONG queryTime = 0;
@@ -318,6 +329,8 @@ void TaskRunner::Execute(std::vector<std::size_t> selection)
         FinishTask(index, outcome);
 
         if (outcome.repairNeeded && autoRepair_) {
+            if (label == "EVENTS") diskTargets = outcome.volumes;
+            if (label == "DISK") systemScanRequestedRepair = true;
             for (const std::size_t repair : QueueRepairs(task, index, log)) {
                 pending.insert(repair);
             }

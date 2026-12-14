@@ -365,9 +365,9 @@ void Console::StartRun(double now)
     }
     if (autoPlan) {
         changes = true;
-        plan += L"\nAuto-repair may run DISM and SFC, schedule a Windows disk check on restart or offer drivers "
+        plan += L"\nAuto-repair may run DISM and SFC, schedule checks of affected volumes on restart or offer drivers "
                 L"for approval. Repairs continue if restore point creation fails. Back up first and use stable power.\n"
-                L"الإصلاح التلقائي قد يصلح ملفات النظام ويجدول فحص القرص عند إعادة التشغيل ويعرض التعريفات للموافقة. "
+                L"الإصلاح التلقائي قد يصلح ملفات النظام ويجدول فحص الأقسام المتأثرة عند إعادة التشغيل ويعرض التعريفات للموافقة. "
                 L"الإصلاح يستمر حتى لو فشل إنشاء نقطة استعادة. احفظ نسخة احتياطية وتأكد من استقرار الكهرباء.\n";
     }
     if (changes && MessageBoxW(GetActiveWindow(), (plan + L"\nChanges may be permanent. Continue?").c_str(),

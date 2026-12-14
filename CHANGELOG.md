@@ -4,6 +4,14 @@ All notable changes to KanonFix are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in `src/app/Version.h`; it is stamped into the executable's file properties and shown in the right-click menu and at the top of every run log.
 
+## [2.4.1] - 2026-12-14
+
+### Fixed
+
+- Display NO PROBLEMS for CHKDSK exit code 2 and retain details in the log.
+- Schedule event-based disk checks only for identifiable volumes and revalidate their identities before scheduling.
+- Report missing online DISM sources as incomplete repairs with a warning while preserving unrelated failures.
+
 ## [2.4.0] - 2026-12-14
 
 ### Fixed

@@ -16,6 +16,8 @@
 #include "tasks/Servicing.h"
 #include "tasks/ToolSupport.h"
 #include "platform/Process.h"
+#include "platform/Paths.h"
+#include "tasks/Tasks.h"
 #include <set>
 #include <fstream>
 #include <stdexcept>
@@ -271,6 +273,61 @@ int main(int argc, char **argv) {
         }
     }
     if (mode == "--servicing") {
+        {
+            using namespace kf::tasks;
+            Check(DiskScanResult(2).status==TaskStatus::Ok && DiskScanResult(2).summary=="NO PROBLEMS" &&
+                  !DiskScanResult(2).repairNeeded && DiskScanResult(3).repairNeeded,"disk scan exit 2 and 3");
+            std::vector<DiskVolume> disks{
+                {L'C',LR"(\\?\Volume{first}\)",LR"(\Device\HarddiskVolume1)",0},
+                {L'D',LR"(\\?\Volume{second}\)",LR"(\Device\HarddiskVolume10)",1}};
+            auto resolves=[&](std::wstring_view input, bool sameBoot=true){
+                auto v=ResolveDiskEvent(input, disks, sameBoot);
+                return v?v->letter:L'?';
+            };
+            Check(resolves(L"Volume D: needs repair")==L'D' && resolves(L"القسم d:")==L'D' &&
+                  resolves(LR"(\Device\HarddiskVolume10)")==L'D' && resolves(LR"(\\?\Volume{second}\)",false)==L'D',
+                  "D letter, localized event, kernel path and GUID");
+            Check(resolves(LR"(\Device\Harddisk1\DR1)")==L'D' && resolves(L"Disk 1",false)==L'?' &&
+                  resolves(L"Disk 10")==L'?' && resolves(L"Disk 1 volume Z:")==L'?' && resolves(L"C: D:")==L'?',
+                  "ambiguous or missing disk never defaults to Windows");
+            disks.push_back({L'E',L"Volume{third}",L"HarddiskVolume3",1});
+            Check(resolves(L"Disk 1")==L'?' && resolves(L"Disk 1 partition D:")==L'D',"multiple partitions require volume");
+            TaskDefinition plan[]={
+                {{.label="DISK",.repairs={"DISK FIX"}},[](TaskContext&){return DiskScanResult(3);}},
+                {{.label="EVENTS",.repairs={"DISK FIX"}},[](TaskContext&){
+                    auto o=TaskOutcome::Warning("EVENT").WithRepair();
+                    o.volumes[L'D']=L"target";
+                    return o;
+                }},
+                {{.label="DISK FIX",.page=TaskPage::Fix},[](TaskContext& c){
+                    auto volumes=c.RepairVolumes();
+                    return TaskOutcome::Ok(volumes.size()==1 && volumes.at(L'D')==L"target"?"D ONLY":
+                        volumes.size()==2 && volumes.contains(paths::SystemDrive()[0]) && volumes.contains(L'D')?"BOTH":"WRONG");
+                }}
+            };
+            TaskRunner t(plan,net);
+            t.Start({1});
+            Check(Wait(t).summaries[2]=="D ONLY","EVENTS repair targets D only");
+            t.Start({0,1});
+            auto both=Wait(t);
+            Check(both.summaries[2]=="BOTH" && both.repairsAdded==1,"merge system scan and D without duplicates");
+            plan[2].run=[](TaskContext& c){return ScheduleDiskRepair(c);};
+            t.Start({1});
+            Check(Wait(t).summaries[2]=="VOLUME CHANGED","reassigned target rejected before fsutil");
+            TaskDefinition dism[]={
+                {{.label="DISM CHK",.repairs={"DISM FIX"}},[](TaskContext&){return TaskOutcome::Warning("TEST").WithRepair();}},
+                {{.label="DISM FIX",.page=TaskPage::Fix},[](TaskContext& c){
+                    return AutomaticDismResult(c,static_cast<HRESULT>(0x800F081F));}}
+            };
+            TaskRunner repair(dism,net);
+            repair.Start({0});
+            auto source=Wait(repair);
+            Check(source.statuses[1]==TaskStatus::Warning && source.summaries[1]=="NEED SOURCE" &&
+                  !source.failures && !source.guides.empty(),"missing DISM source is actionable warning");
+            dism[1].run=[](TaskContext& c){return AutomaticDismResult(c,E_ACCESSDENIED);};
+            repair.Start({0});
+            Check(Wait(repair).failures==1,"unrelated DISM errors remain failures");
+        }
         {
             auto prompts=std::vector<TaskDefinition>(tasks.begin(),tasks.end());
             prompts[0].run=[](TaskContext& c) {

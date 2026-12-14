@@ -304,28 +304,45 @@ TaskOutcome UpdateRepair(TaskContext& context)
     return TaskOutcome::Warning(check.status == TaskStatus::Ok ? "RETRY UPDATE" : "CHECK STORE", check.restartRequired);
 }
 
+TaskOutcome AutomaticDismResult(TaskContext& context, HRESULT status)
+{
+    if (context.IsCancelled()) return TaskOutcome::Cancelled();
+    switch (static_cast<DWORD>(status)) {
+    case 0x800F081F: // CBS_E_SOURCE_MISSING
+    case 0x800F0906: // CBS_E_DOWNLOAD_FAILURE
+    case 0x800F0907: // CBS_E_GROUPPOLICY_DISALLOWED
+    case 0x80072EE2:
+    case 0x80072EFD:
+    case 0x8024402C:
+    case static_cast<DWORD>(HRESULT_FROM_WIN32(ERROR_NETWORK_UNREACHABLE)):
+        context.Log(L"Online source unavailable. No repair confirmed. Retry online or mount matching Windows media.");
+        context.Explain({"DISM FIX", "SOURCE UNAVAILABLE",
+            "Repair incomplete. Retry online or mount a matching Windows ISO and run DISM FIX manually.",
+            L"الإصلاح لم يكتمل. أعد المحاولة بالإنترنت أو ركّب نسخة ويندوز مطابقة وشغّل إصلاح المكونات يدويًا."});
+        return TaskOutcome::Warning("NEED SOURCE");
+    default:
+        context.Explain(servicing::Error(static_cast<DWORD>(status)));
+        return TaskOutcome::Failed("DISM ERROR");
+    }
+}
+
 TaskOutcome RepairComponentStore(TaskContext& context)
 {
+    HRESULT status = HRESULT_FROM_WIN32(ERROR_NETWORK_UNREACHABLE);
     if (context.IsOnline()) {
         const ComponentStore store;
         if (store.IsOpen()) {
             context.SetDetail("WINDOWS UPDATE");
-            if (store.RestoreHealth(context.CancelEvent(), ReportTo(context))) {
-                return TaskOutcome::Ok("REPAIRED");
-            }
-            if (context.IsCancelled()) {
-                return TaskOutcome::Cancelled();
-            }
-            context.Log(L"RestoreHealth from Windows Update failed: " + ComponentStore::LastError());
+            status = store.RestoreHealth(context.CancelEvent(), ReportTo(context));
+            if (context.IsCancelled()) return TaskOutcome::Cancelled();
+            if (SUCCEEDED(status)) return TaskOutcome::Ok("REPAIRED", status == ERROR_SUCCESS_REBOOT_REQUIRED);
+            context.Log(std::format(L"RestoreHealth failed (0x{:08X}): {}", static_cast<DWORD>(status), ComponentStore::LastError()));
         } else {
+            status = E_HANDLE;
             context.Log(L"DISM session failed: " + ComponentStore::LastError());
         }
     }
-
-    if (context.Automatic()) {
-        context.Log(L"Online repair unavailable. Select DISM FIX manually to confirm a mounted ISO.");
-        return TaskOutcome::Failed("NEED ISO");
-    }
+    if (context.Automatic()) return AutomaticDismResult(context, status);
     return RepairFromMedia(context);
 }
 
@@ -362,10 +379,18 @@ TaskOutcome RepairSystemFiles(TaskContext& context)
     return TaskOutcome::Warning("SEE LOG");
 }
 
-TaskOutcome ScheduleDiskRepair(TaskContext& context)
+static TaskOutcome ScheduleVolume(TaskContext& context, const std::wstring& drive, const std::wstring& expected)
 {
-    const std::wstring drive = paths::SystemDrive();
-    context.SetDetail("SCHEDULING");
+    if (!expected.empty()) {
+        wchar_t guid[MAX_PATH]{};
+        const auto root = drive + L"\\";
+        if (GetDriveTypeW(root.c_str()) != DRIVE_FIXED ||
+            !GetVolumeNameForVolumeMountPointW(root.c_str(), guid, MAX_PATH) || expected != guid) {
+            context.Log(L"Volume removed or reassigned: " + drive);
+            return TaskOutcome::Warning("VOLUME CHANGED");
+        }
+    }
+    context.SetDetail("SCHEDULING " + text::Narrow(drive));
     const auto tool = paths::SystemTool(L"fsutil.exe") + L" dirty ";
     const auto set = RunTool(context, tool + L"set " + drive);
     if (set.cancelled) return TaskOutcome::Cancelled();
@@ -382,6 +407,30 @@ TaskOutcome ScheduleDiskRepair(TaskContext& context)
         !DeviceIoControl(volume.Get(), FSCTL_IS_VOLUME_DIRTY, nullptr, 0, &flags, sizeof(flags), &bytes, nullptr) ||
         bytes < sizeof(flags)) return TaskOutcome::Warning("CHECK DIRTY BIT", true);
     return (flags & VOLUME_IS_DIRTY) ? TaskOutcome::Ok("AT RESTART", true) : TaskOutcome::Failed("NOT SCHEDULED");
+}
+
+TaskOutcome ScheduleDiskRepair(TaskContext& context)
+{
+    const auto targets = context.RepairVolumes();
+    if (targets.empty()) return TaskOutcome::Skipped("NO TARGET");
+    std::string scheduled;
+    bool failed = false, warning = false, restart = false;
+    for (const auto& [letter, guid] : targets) {
+        if (context.IsCancelled()) return TaskOutcome::Cancelled();
+        if (letter < L'A' || letter > L'Z') return TaskOutcome::Failed("INVALID DRIVE");
+        const auto drive = std::wstring(1, letter) + L":";
+        const auto result = ScheduleVolume(context, drive, guid);
+        context.Finding(drive + L" " + text::Widen(result.summary));
+        if (result.status == TaskStatus::Cancelled) return result;
+        restart |= result.restartRequired;
+        failed |= result.status == TaskStatus::Failed;
+        warning |= result.status == TaskStatus::Warning;
+        if (result.status == TaskStatus::Ok) scheduled += text::Narrow(drive);
+        if (targets.size() == 1 && result.status != TaskStatus::Ok) return result;
+    }
+    if (failed && !restart) return TaskOutcome::Failed("NOT SCHEDULED");
+    if (failed || warning) return TaskOutcome::Warning("CHECK RESULTS", restart);
+    return TaskOutcome::Ok("RESTART " + scheduled, true);
 }
 
 bool MoveAside(const std::filesystem::path& folder)

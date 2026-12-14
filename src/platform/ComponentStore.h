@@ -22,7 +22,7 @@ public:
 
     [[nodiscard]] bool IsOpen() const noexcept { return open_; }
     [[nodiscard]] ImageHealth CheckHealth(HANDLE cancelEvent, const ProgressHandler& progress) const;
-    [[nodiscard]] bool RestoreHealth(HANDLE cancelEvent, const ProgressHandler& progress) const;
+    [[nodiscard]] HRESULT RestoreHealth(HANDLE cancelEvent, const ProgressHandler& progress) const;
 
     [[nodiscard]] static std::wstring LastError();
     [[nodiscard]] static std::optional<unsigned> FindImageIndex(const std::wstring& imagePath, std::wstring_view editionId);

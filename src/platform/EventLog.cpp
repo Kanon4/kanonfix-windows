@@ -102,7 +102,8 @@ bool ReadSystemValues(EVT_HANDLE context, EVT_HANDLE event, EventEntry& entry)
         entry.provider = values[EvtSystemProviderName].StringVal;
     }
     entry.id = values[EvtSystemEventID].UInt16Val;
-    entry.time = LocalTimeText(values[EvtSystemTimeCreated].FileTimeVal);
+    entry.timestamp = values[EvtSystemTimeCreated].FileTimeVal;
+    entry.time = LocalTimeText(entry.timestamp);
     return true;
 }
 
@@ -133,7 +134,9 @@ std::vector<EventEntry> QueryEvents(const std::wstring& channel, const std::wstr
             const EvtHandle event(batch[index]);
             EventEntry entry;
             if (entries.size() < maximum && ReadSystemValues(context.get(), event.get(), entry)) {
-                if (entry.id == 19 || entry.id == 20 || entry.id == 1001 || entry.id == 41)
+                if (entry.id == 19 || entry.id == 20 || entry.id == 1001 || entry.id == 41 ||
+                    entry.id == 7 || entry.id == 11 || entry.id == 51 || entry.id == 52 || entry.id == 55 ||
+                    entry.id == 129 || entry.id == 153)
                     entry.firstValue = FirstValue(data.get(), event.get(), entry);
                 entry.message = FormatEventMessage(publishers.Get(entry.provider), event.get());
                 entries.push_back(std::move(entry));

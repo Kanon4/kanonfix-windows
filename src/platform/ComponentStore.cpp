@@ -158,9 +158,10 @@ ImageHealth ComponentStore::CheckHealth(HANDLE cancelEvent, const ProgressHandle
     }
 }
 
-bool ComponentStore::RestoreHealth(HANDLE cancelEvent, const ProgressHandler& progress) const
+HRESULT ComponentStore::RestoreHealth(HANDLE cancelEvent, const ProgressHandler& progress) const
 {
-    return open_ && SUCCEEDED(Dism().restoreHealth(session_, nullptr, 0, FALSE, cancelEvent, ReportProgress, AsUserData(progress)));
+    if (!open_) return E_HANDLE;
+    return Dism().restoreHealth(session_, nullptr, 0, FALSE, cancelEvent, ReportProgress, AsUserData(progress));
 }
 
 std::wstring ComponentStore::LastError()

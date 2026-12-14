@@ -11,6 +11,7 @@
 
 #include <Windows.h>
 #include <SetupAPI.h>
+#include <winioctl.h>
 #include <cfgmgr32.h>
 
 #include <algorithm>
@@ -91,36 +92,29 @@ DriveCounters ReadCounters(const WmiConnection& storage, IWbemClassObject* disk)
     return counters;
 }
 
-std::optional<unsigned> NumberAfter(std::wstring_view text, std::wstring_view marker)
+std::vector<DiskVolume> MountedVolumes()
 {
-    const size_t at = text.find(marker);
-    if (at == std::wstring_view::npos) {
-        return std::nullopt;
+    std::vector<DiskVolume> volumes;
+    const auto mask = GetLogicalDrives();
+    for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
+        if (!(mask & (1u << (letter - L'A')))) continue;
+        const auto root = std::format(L"{}:\\", letter);
+        wchar_t guid[MAX_PATH]{}, device[1024]{};
+        if (GetDriveTypeW(root.c_str()) != DRIVE_FIXED ||
+            !GetVolumeNameForVolumeMountPointW(root.c_str(), guid, MAX_PATH) ||
+            !QueryDosDeviceW(root.substr(0, 2).c_str(), device, 1024)) continue;
+        DiskVolume volume{letter, guid, device, {}};
+        UniqueHandle h(CreateFileW(std::format(LR"(\\.\{}:)", letter).c_str(), 0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
+        STORAGE_DEVICE_NUMBER number{};
+        DWORD bytes{};
+        if (h && DeviceIoControl(h.Get(), IOCTL_STORAGE_GET_DEVICE_NUMBER, nullptr, 0, &number,
+                                 sizeof(number), &bytes, nullptr) && bytes >= sizeof(number) &&
+            number.DeviceType == FILE_DEVICE_DISK && number.DeviceNumber != MAXDWORD)
+            volume.disk = number.DeviceNumber;
+        volumes.push_back(std::move(volume));
     }
-    size_t position = at + marker.size();
-    unsigned number = 0;
-    bool found = false;
-    while (position < text.size() && std::iswdigit(text[position])) {
-        number = number * 10 + static_cast<unsigned>(text[position] - L'0');
-        found = true;
-        ++position;
-    }
-    return found ? std::optional<unsigned>(number) : std::nullopt;
-}
-
-std::optional<unsigned> DiskNumberOf(std::wstring_view message)
-{
-    if (const auto disk = NumberAfter(message, L"Harddisk")) {
-        return disk;
-    }
-    return NumberAfter(message, L"Disk ");
-}
-
-bool IsDiskConnected(unsigned number)
-{
-    const UniqueHandle disk(CreateFileW(std::format(LR"(\\.\PhysicalDrive{})", number).c_str(), 0,
-                                        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
-    return disk.IsValid();
+    return volumes;
 }
 
 std::wstring_view ProblemDescription(ULONG code)
@@ -250,12 +244,18 @@ TaskOutcome ScanSystemDrive(TaskContext& context)
     if (result.cancelled) {
         return TaskOutcome::Cancelled();
     }
-    switch (result.exitCode) {
-    case 0:
-        return TaskOutcome::Ok("NO PROBLEMS");
-    case 2:
+    if (!result.started) return TaskOutcome::Failed("CHKDSK ERROR");
+    if (result.exitCode == 2)
         context.Log(L"CHKDSK exit 2: cleanup performed or deferred without /f. See tool output above.");
-        return TaskOutcome::Ok("CHECK LOG");
+    return DiskScanResult(result.exitCode);
+}
+
+TaskOutcome DiskScanResult(DWORD code)
+{
+    switch (code) {
+    case 0:
+    case 2:
+        return TaskOutcome::Ok("NO PROBLEMS");
     case 1:
         return TaskOutcome::Ok("FIXED ONLINE");
     case 3:
@@ -343,36 +343,83 @@ TaskOutcome ReadDriveHealth(TaskContext& context)
     return TaskOutcome::Ok(std::format("{} DRIVES OK", healthy));
 }
 
+std::optional<DiskVolume> ResolveDiskEvent(std::wstring_view text, const std::vector<DiskVolume>& volumes,
+                                           bool sameBoot)
+{
+    std::wstring input(text);
+    std::ranges::transform(input, input.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towupper(c)); });
+    const auto token = [&](std::wstring key) {
+        if (key.empty()) return false;
+        std::ranges::transform(key, key.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towupper(c)); });
+        for (auto at = input.find(key); at != input.npos; at = input.find(key, at + 1)) {
+            const auto end = at + key.size();
+            if ((!at || !std::iswalnum(input[at-1])) && (end == input.size() || !std::iswalnum(input[end]))) return true;
+        }
+        return false;
+    };
+    std::optional<DiskVolume> match;
+    const bool namesVolume = input.find(L"VOLUME{") != input.npos;
+    const bool namesDevice = input.find(L"\\DEVICE\\HARDDISKVOLUME") != input.npos;
+    bool namesLetter = false;
+    for (size_t i = 0; i + 1 < input.size(); ++i)
+        if (input[i] >= L'A' && input[i] <= L'Z' && input[i+1] == L':' && (!i || !std::iswalnum(input[i-1])))
+            namesLetter = true;
+
+    for (const auto& v : volumes) {
+        // Kernel device names and physical disk numbers may be reassigned after a reboot.
+        bool matches = false;
+        if (namesVolume) {
+            const auto start = v.guid.find(L'{'), end = v.guid.find(L'}');
+            matches = start != v.guid.npos && end > start && end != v.guid.npos &&
+                      token(L"Volume" + v.guid.substr(start, end - start + 1));
+        } else if (namesLetter) {
+            matches = token(std::wstring(1, v.letter) + L":");
+            if (sameBoot && namesDevice) matches = matches && token(v.device);
+        } else if (sameBoot && namesDevice) {
+            matches = token(v.device);
+        } else if (sameBoot && v.disk) {
+            matches = token(std::format(L"Harddisk{}", *v.disk)) || token(std::format(L"Disk {}", *v.disk));
+        }
+        if (!matches) continue;
+        if (match) return {}; // More than one matching partition: never guess.
+        match = v;
+    }
+    return match;
+}
+
 TaskOutcome ReviewDiskEvents(TaskContext& context)
 {
     context.SetDetail("READING LOG");
-    const std::vector<EventEntry> events = QueryEvents(L"System", kDiskEventQuery, 500);
-
-    std::map<unsigned, bool> connectedDisks;
-    std::size_t onConnected = 0;
-    std::size_t onRemoved = 0;
-    for (const EventEntry& event : events) {
-        bool connected = true;
-        if (const auto disk = DiskNumberOf(event.message)) {
-            const auto [entry, inserted] = connectedDisks.try_emplace(*disk, false);
-            if (inserted) {
-                entry->second = IsDiskConnected(*disk);
-            }
-            connected = entry->second;
-        }
-        ++(connected ? onConnected : onRemoved);
+    const auto events = QueryEvents(L"System", kDiskEventQuery, 500);
+    if (events.empty()) return TaskOutcome::Ok("NO ERRORS");
+    const auto volumes = MountedVolumes();
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const auto ticks = (static_cast<ULONGLONG>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    const auto boot = ticks - GetTickCount64() * 10000ULL;
+    auto result = TaskOutcome::Warning("CHECK VOLUME");
+    unsigned unresolved = 0;
+    for (const auto& event : events) {
         context.Log(std::format(L"{} {} {}: {}", event.time, event.provider, event.id, event.message));
+        auto volume = ResolveDiskEvent(event.firstValue + L" " + event.message, volumes, event.timestamp >= boot);
+        if (!volume) {
+            ++unresolved;
+            continue;
+        }
+        if (result.volumes.emplace(volume->letter, volume->guid).second)
+            context.Finding(std::format(L"DISK EVENT {}: {}", volume->letter, volume->guid));
     }
-
-    if (events.empty()) {
-        return TaskOutcome::Ok("NO ERRORS");
+    if (unresolved) {
+        context.Finding(std::format(L"{} events without a unique mounted volume. No check scheduled for those events.", unresolved));
+        context.Explain({"DISK EVENTS", "VOLUME UNCLEAR",
+            "Check Event Viewer for the affected volume. Ambiguous events cannot schedule a check.",
+            L"راجع سجل الأحداث لتحديد القسم المتأثر. لم نحدد فحصًا للأحداث غير الواضحة."});
     }
-    if (onConnected == 0) {
-        context.Log(L"All errors belong to a disk that is not connected now, likely a USB drive. "
-                    L"Run chkdsk X: /f on it the next time you plug it in.");
-        return TaskOutcome::Warning("REMOVED DISK");
+    if (!result.volumes.empty()) {
+        result.summary = std::format("{} VOLUME(S)", result.volumes.size());
+        result.repairNeeded = true;
     }
-    return TaskOutcome::Warning(std::format("{} DISK ERRORS", onConnected)).WithRepair();
+    return result;
 }
 
 TaskOutcome ReviewDrivers(TaskContext& context)

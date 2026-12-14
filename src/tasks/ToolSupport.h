@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <array>
+#include <vector>
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -13,6 +15,17 @@
 namespace kf::tasks {
 
 ProcessResult RunTool(TaskContext& context, std::wstring commandLine, std::string standardInput = {}, bool finishOnCancel = false);
+
+struct DiskVolume {
+    wchar_t letter;
+    std::wstring guid;
+    std::wstring device;
+    std::optional<DWORD> disk;
+};
+std::optional<DiskVolume> ResolveDiskEvent(std::wstring_view text, const std::vector<DiskVolume>& volumes,
+                                           bool sameBoot);
+TaskOutcome DiskScanResult(DWORD code);
+TaskOutcome AutomaticDismResult(TaskContext& context, HRESULT status);
 
 struct KernelDump {
     DWORD code{};
